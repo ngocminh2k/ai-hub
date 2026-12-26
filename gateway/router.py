@@ -1,0 +1,587 @@
+"""One LAN address and one key in front of 9router, muse-studio and the D3 gateway.
+/v1/systemone and /health are d3_gateway's, unchanged. Everything else is matched against ROUTES and passed
+through as is (no format conversion, no retry, no fallback to another service).
+/v1/files and /v1/jobs are the router's own: files and queued jobs for the models on the hub.
+/docs, /docs.md, /llms.txt and /openapi.json serve the two files in docs/, keyless.
+/ and /ui/{app,try}.{js,css} serve the management page in ui/, keyless.
+The one exception to "as is": muse-studio's /v1/media links in image and video answers get the address the client
+called, when that is a known name of this machine (or listed in AI_ROUTER_HOSTS), else the connection's address.
+Env: AI_GATEWAY_HOST/PORT (as d3_gateway) AI_ROUTER_HOSTS AI_ROUTER_KEY_FILE AI_ROUTER_MUSE_ENV AI_ROUTER_9ROUTER_URL
+     AI_ROUTER_MUSE_URL AI_ROUTER_TIMEOUT (900 s). Never logs or returns a key."""
+import asyncio, hmac, html, http.client, json, os, re, socket, sys, tempfile, threading, time, uuid
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path, PurePath
+from urllib.parse import parse_qs, urlsplit
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import d3_gateway
+from hub import core, files
+from nats.js.errors import NotFoundError
+
+KEY = None  # loaded by main(); the router does not start without it
+KEY_FILE = Path(os.environ.get("AI_ROUTER_KEY_FILE") or Path.home() / ".nats-lan" / "router-key.txt")
+MUSE_ENV = Path(os.environ.get("AI_ROUTER_MUSE_ENV") or Path.home() / "muse-studio" / ".env")
+NINE_URL = os.environ.get("AI_ROUTER_9ROUTER_URL", "http://127.0.0.1:20128")
+MUSE_URL = os.environ.get("AI_ROUTER_MUSE_URL", "http://127.0.0.1:18610")
+TIMEOUT = float(os.environ.get("AI_ROUTER_TIMEOUT", "900"))
+MAX_BODY = d3_gateway.MAX_BODY
+ROOT = Path(__file__).resolve().parent.parent
+DOCS = ROOT / "docs"
+UI = ROOT / "gateway" / "ui"
+UI_HEADERS = {"Content-Security-Policy": "default-src 'self'; img-src 'self' data: blob:; "
+                                         "media-src 'self' data: blob:; object-src 'none'; base-uri 'none'; "
+                                         "form-action 'none'; frame-ancestors 'none'",
+              "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Cache-Control": "no-cache"}
+DOCS_ADDRESS = f"http://{core.HUB_NAME}:8131"  # as written in docs/; replaced by the address the reader called
+MAX_FILE = 200 * 1024 * 1024
+MAX_STORE = 10 * 1024 ** 3  # all files in the hub. Checked here, not set on the bucket: old workers could not open it then
+MAX_JOB_BODY = 12 * 1024 * 1024
+MAX_WAITING = 10  # queued jobs per model
+SUFFIXES = {".wav", ".mp3", ".flac", ".ogg", ".oga", ".opus", ".m4a", ".aac", ".aif", ".aiff", ".wma",
+            ".mp4", ".mov", ".mkv", ".webm"}  # all that is kept of an uploaded file's name
+_uploads = threading.BoundedSemaphore(4)  # each one spools up to MAX_FILE to disk; together they can pass MAX_STORE by 3 files
+FILE_ID = re.compile(r"[0-9a-f]{24}\.[a-z0-9]{1,10}")  # what files.put returns
+WORKER_PATHS = {"audio_path", "audio_obj", "images_obj", "videos_obj"}  # never taken from a client
+PROBE_TIMEOUT = 5  # /v1/models: 9router lists, muse /readyz
+MUSE_LIST_TIMEOUT = 25  # muse-studio asks the Flow bridge, which may open a browser (~20 s)
+MUSE_CACHE_TTL = 300
+MUSE_ERROR_TTL = 30  # a list with profiles_error: ask again soon, but asking may open a browser, so not every call
+_muse_cache, _muse_lock = None, threading.Lock()  # (time, list) of the last successful muse list
+ENDPOINTS = {"chat": "/v1/chat/completions", "image": "/v1/images/generations", "video": "/v1/videos",
+             "stt": "/v1/audio/transcriptions", "tts": "/v1/audio/speech", "embedding": "/v1/embeddings",
+             "decision": "/v1/systemone", "local": "/v1/jobs"}
+NINE_LISTS = {"chat": "/v1/models", "image": "/v1/models/image", "stt": "/v1/models/stt",
+              "tts": "/v1/models/tts", "embedding": "/v1/models/embedding"}
+
+ID = r"[A-Za-z0-9._-]+"
+# (methods, whole path, destination). "model": muse-studio for muse-*/flow-* models, else 9router.
+ROUTES = [(m.split(), re.compile(p), to) for m, p, to in (
+    ("POST", r"/v1/(chat/completions|responses|messages|images/generations)", "model"),
+    ("POST", r"/v1/(videos|images/edits|images/tasks)", "muse-studio"),
+    ("GET HEAD", rf"/v1/(videos|images/tasks)/{ID}(/content)?", "muse-studio"),
+    ("GET", rf"/v1/media/{ID}", "muse-studio"),
+    ("GET", r"/v1/models", "catalog"),
+    ("POST", r"/v1/files", "files"),
+    ("POST", r"/v1/jobs", "jobs"),
+    ("GET", r"/v1/jobs/[0-9a-f]{32}", "result"),
+    ("POST", r"/v1/(audio/transcriptions|audio/speech|embeddings)", "9router"),
+    ("GET", r"/(docs(\.md)?|llms\.txt|openapi\.json)", "docs"),
+    ("GET", r"/(ui/(app|try)\.(js|css))?", "ui"),
+)]
+HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "proxy-connection",
+       "te", "trailer", "transfer-encoding", "upgrade"}
+DROP_REQUEST = HOP | {"host", "authorization", "x-api-key", "cookie", "content-length", "expect",
+                      "forwarded", "x-real-ip", "origin"}
+DROP_RESPONSE = HOP | {"set-cookie", "server", "date"}
+
+# muse-studio answers whose media links are rewritten; everything else is passed on untouched
+LINKED = re.compile(rf"POST /v1/images/(generations|edits)|GET /v1/(images/tasks|videos)/{ID}")
+MEDIA_LINK = re.compile(r"(?:https?://[^/\s?#]+)?(/v1/media/[A-Za-z0-9._-]+)")
+HOST = re.compile(r"([A-Za-z0-9._-]+)(?::([0-9]{1,5}))?")
+
+
+def base_url(hosts, sockname):
+    """http://<the Host the client sent> if it names this machine, else the address the connection really went to."""
+    ip, port = sockname[:2]
+    if len(hosts) == 1 and (m := HOST.fullmatch(hosts[0])) and (m[2] is None or 0 < int(m[2]) <= 65535):
+        me = socket.gethostname().lower()
+        extra = (h.strip().lower() for h in os.environ.get("AI_ROUTER_HOSTS", "").split(","))
+        if m[1].lower() in {core.HUB_NAME, me, me + ".local", "localhost", "host.docker.internal", ip, *extra}:
+            return f"http://{hosts[0]}"
+    return f"http://{ip}:{port}"
+
+
+def _relink(node, base):
+    """Point every "url" that is a media link at `base`, in place. -> True when something changed."""
+    changed = False
+    for key, value in (node.items() if isinstance(node, dict) else enumerate(node) if isinstance(node, list) else ()):
+        if key == "url" and isinstance(value, str) and (m := MEDIA_LINK.fullmatch(value)):
+            node[key], changed = base + m[1], True  # same keys: safe while iterating
+        else:
+            changed = _relink(value, base) or changed
+    return changed
+
+
+def muse_key():
+    """Read on every request, so rotating it needs no restart."""
+    try:
+        for line in MUSE_ENV.read_text(encoding="utf-8-sig").splitlines():
+            name, _, value = line.strip().partition("=")
+            if name == "MUSE2API_KEY":
+                return value.strip().strip("\"'")
+    except (OSError, ValueError):
+        pass
+    return ""  # muse-studio then answers 401, which the client sees as a 502 naming it
+
+
+def _end_to_end(headers, drop):
+    named = {h.strip().lower() for h in (headers.get("Connection") or "").split(",")}
+    return [(k, v) for k, v in headers.items() if k.lower() not in drop | named
+            and not k.lower().startswith(("x-forwarded-", "x-9r-"))]
+
+
+def _get(base, path, timeout, key=""):
+    url = urlsplit(base)
+    conn = http.client.HTTPConnection(url.hostname, url.port, timeout=timeout)
+    try:
+        conn.request("GET", path, headers={"Authorization": f"Bearer {key}"} if key else {})
+        resp = conn.getresponse()
+        if resp.status != 200:
+            raise OSError(f"HTTP {resp.status}")
+        return json.loads(resp.read())
+    finally:
+        conn.close()
+
+
+def _entry(mid, kind, status):
+    return {"id": mid, "object": "model", "kind": kind, "status": status, "endpoint": ENDPOINTS[kind]}
+
+
+def _result(future):
+    """The future's value, or None when that source failed in any way."""
+    try:
+        return future.result()
+    except Exception:
+        return None
+
+
+def _nine_models(pool):
+    futures = {kind: pool.submit(lambda p=path: [m["id"] for m in _get(NINE_URL, p, PROBE_TIMEOUT)["data"]])
+               for kind, path in NINE_LISTS.items()}
+    lists = {kind: _result(f) for kind, f in futures.items()}
+    if lists["chat"] is None:
+        return None
+    return [_entry(mid, kind, "ready") for kind, ids in lists.items() for mid in ids or []]
+
+
+def _muse_list():
+    global _muse_cache
+    with _muse_lock:  # ponytail: callers queue here rather than opening the browser twice; a hanging muse stacks them
+        failed = _muse_cache and any(m.get("profiles_error") for m in _muse_cache[1])
+        if not _muse_cache or time.monotonic() - _muse_cache[0] >= (MUSE_ERROR_TTL if failed else MUSE_CACHE_TTL):
+            data = _get(MUSE_URL, "/v1/models", MUSE_LIST_TIMEOUT, muse_key())["data"]
+            _muse_cache = (time.monotonic(), data)
+        return _muse_cache[1]
+
+
+def _muse_models(pool):
+    ready, listed = pool.submit(_get, MUSE_URL, "/readyz", PROBE_TIMEOUT), pool.submit(_muse_list)
+    ready = _result(ready)
+    if ready is None:
+        return None  # down: show none of its models, cached or not
+    listed = _result(listed)
+    if listed is None:
+        return None
+    out = []
+    for m in listed:
+        mid = m["id"]
+        kind = "video" if "video" in mid else "image" if "image" in mid else "chat"
+        if mid.startswith("flow-"):
+            status = "ready" if m.get("profiles") else "offline"
+        elif ready.get("status") == "no_account":
+            status = "offline"
+        else:
+            status = "busy" if kind != "chat" and ready.get(f"idle_{kind}_accounts") == 0 else "ready"
+        entry = _entry(mid, kind, status)
+        if status == "offline":
+            if mid.startswith("flow-"):
+                why = "bridge_down" if m.get("profiles_error") else "no_profile"
+            else:
+                why = ready.get("reason")
+            # only a short code is passed on: muse-studio's other text could name a proxy or an account
+            entry["reason"] = why if isinstance(why, str) and re.fullmatch(r"[a-z_]{1,40}", why) else "no_account"
+        out.append(entry)
+    return out
+
+
+def _hub_models():
+    async def rows():
+        nc = await d3_gateway._connect()
+        try:
+            return await d3_gateway._rows(nc)
+        finally:
+            await nc.close()
+
+    machines = {}  # capability -> one entry per machine
+    for r in sorted(asyncio.run(rows()), key=lambda r: r["machine"]):
+        silent = r["age"] > d3_gateway.STALE
+        m = {"machine": r["machine"], "state": "offline" if silent else r["state"],
+             "vram_total_mb": r.get("vram_total_mb"), "vram_free_mb": r.get("vram_free_mb"), "device": r.get("device")}
+        if m["state"] == "offline":
+            m["reason"] = "no_heartbeat" if silent else "stopped"
+        machines.setdefault(r["capability"], []).append(m)
+    best = ["ready", "busy", "loadable", "offline"].index
+    out = []
+    for cap, found in machines.items():
+        status = min((m["state"] for m in found), key=best)
+        entry = {**_entry(cap, "decision" if cap == d3_gateway.CAP else "local", status), "machines": found}
+        if status == "offline":  # one machine still talking to the hub is the more useful thing to say
+            entry["reason"] = "stopped" if any(m["reason"] == "stopped" for m in found) else "no_heartbeat"
+        out.append(entry)
+    return out
+
+
+def catalog():
+    with ThreadPoolExecutor(max_workers=16) as pool:
+        jobs = {"9router": pool.submit(_nine_models, pool), "muse-studio": pool.submit(_muse_models, pool),
+                "hub": pool.submit(_hub_models)}
+        found = {name: _result(job) for name, job in jobs.items()}
+    return {"object": "list", "data": [m for models in found.values() for m in models or []],
+            "sources": {name: "offline" if models is None else "ready" for name, models in found.items()}}
+
+
+async def _queue_job(nc, model, action, payload, file):
+    """Checks in order: worker, action, file, queue. -> (202, {"id", "status"})"""
+    Err = d3_gateway.Err
+    try:
+        live = [r for r in await d3_gateway._rows(nc)
+                if r["capability"] == model and r["state"] != "offline" and r["age"] <= d3_gateway.STALE]
+    except Exception:
+        raise Err(503, "ai hub registry unreachable")
+    if not live:
+        raise Err(503, f"no worker for model {model[:100]}")
+    actions = sorted({a for r in live for a in r["actions"]})
+    if action is None and len(actions) == 1:
+        action = actions[0]
+    if action not in actions:
+        raise Err(422, f"'action' must be one of {actions}")
+    if file:
+        try:
+            await (await files._os(nc)).get_info(file)
+        except NotFoundError:
+            raise Err(422, "no such file: upload it again with POST /v1/files")
+        payload = {**payload, "audio_obj": file}
+    js, kv = await core.jetstream(nc)
+    try:
+        waiting = (await js.consumer_info(core.STREAM, model)).num_pending
+    except NotFoundError:
+        waiting = 0  # no worker has pulled this model yet
+    if waiting >= MAX_WAITING:  # ponytail: two requests at once can pass 10 by one; a lock if that ever matters
+        raise Err(429, f"{waiting} jobs already waiting for {model}, retry later")
+    jid = uuid.uuid4().hex
+    job = core.enc({"id": jid, "action": action, "payload": payload})
+    if len(job) > nc.max_payload * 0.9:
+        raise Err(413, "job too large for the hub: send big content as a file with POST /v1/files")
+    await kv.put(jid, core.enc({"status": "queued"}))  # before publishing: must not overwrite a result
+    await js.publish(core.job_subject(model), job)
+    return 202, {"id": jid, "status": "queued"}
+
+
+async def _job_result(nc, jid):
+    _, kv = await core.jetstream(nc)
+    try:
+        out = core.dec((await kv.get(jid)).value)
+    except NotFoundError:
+        raise d3_gateway.Err(404, "no such job (results are kept for 24 hours)")
+    if "ok" not in out:  # still the router's marker: waiting or running
+        return 200, {"id": jid, "status": "queued"}
+    ok = out.pop("ok")
+    return 200, {"id": jid, "status": "completed" if ok else "failed", **out}
+
+
+PAGE = """<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>API của AI Hub</title>
+<style>
+body { max-width: 50rem; margin: 0 auto; padding: 1rem; font: 16px/1.6 system-ui, sans-serif; overflow-wrap: break-word }
+table { display: block; overflow-x: auto; border-collapse: collapse }
+th, td { border: 1px solid #ccc; padding: .3rem .6rem; text-align: left }
+pre { background: #f2f2f2; padding: .8rem; overflow-x: auto }
+code { background: #f2f2f2 }
+@media (prefers-color-scheme: dark) {
+  body { background: #161616; color: #ddd }
+  a { color: #8ab4f8 }
+  th, td { border-color: #444 }
+  pre, code { background: #262626 }
+}
+</style>
+</head>
+<body>
+%s
+</body>
+</html>
+"""
+
+
+class H(d3_gateway.H):
+    def do_GET(self):
+        self._route()
+
+    do_HEAD = do_POST = do_PUT = do_PATCH = do_DELETE = do_OPTIONS = do_GET
+
+    def _fail(self, code, message, headers=None):
+        self._send(code, {"error": {"message": message, "type": "router_error", "code": code}}, headers)
+
+    def _length(self):
+        n = self.headers.get("Content-Length")
+        return int(n) if n is not None and n.isascii() and n.isdigit() else None
+
+    def _refuse(self, code, message, headers=None):
+        """Fail before the body was read. Drain it first: closing on unread data resets the connection."""
+        n = self._length() or 0
+        while 0 < n <= MAX_FILE and (chunk := self.rfile.read(min(n, 65536))):
+            n -= len(chunk)
+        self._fail(code, message, headers)
+
+    def _length_or_fail(self):
+        n = self._length()
+        if n is None:
+            missing = self.headers.get("Content-Length") is None
+            self._fail(411 if missing else 400, "a valid Content-Length is required")
+        return n
+
+    def _docs(self, path):
+        """Read on every request, so editing the docs needs no restart. Contacts no upstream and no hub."""
+        try:
+            text = (DOCS / ("openapi.json" if path == "/openapi.json" else "API.md")).read_text(encoding="utf-8-sig")
+        except (OSError, ValueError):
+            return self._refuse(404, "not found: see GET /docs")
+        text = text.replace(DOCS_ADDRESS, base_url(self.headers.get_all("Host") or [], self.connection.getsockname()))
+        kind = {"/openapi.json": "application/json", "/docs.md": "text/markdown; charset=utf-8"}.get(
+            path, "text/plain; charset=utf-8")
+        if path == "/docs":
+            try:  # a missing or broken doc library must never stop the router
+                import markdown
+                text = PAGE % markdown.markdown(text, extensions=["tables", "fenced_code", "toc"])
+                kind = "text/html; charset=utf-8"
+            except Exception:
+                pass
+        data = text.encode()
+        self.send_response(200)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _ui(self, path):
+        """The management page, read on every request. Contacts no upstream and no hub."""
+        name = path.rsplit("/", 1)[1] or "index.html"
+        try:
+            data = (UI / name).read_bytes()
+            if name == "index.html":
+                text = data.decode("utf-8-sig")
+                for mark, value in (("__HUB_DIR__", str(ROOT)), ("__HUB_MACHINE__", socket.gethostname())):
+                    text = text.replace(mark, html.escape(value))
+                data = text.encode()
+        except (OSError, ValueError):
+            return self._refuse(404, "not found: see GET /docs")
+        kind = {"js": "text/javascript", "css": "text/css"}.get(name.rsplit(".", 1)[1], "text/html")
+        self.send_response(200)
+        for k, v in {"Content-Type": kind + "; charset=utf-8", **UI_HEADERS, "Content-Length": str(len(data))}.items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _hub(self, work):
+        """Run `await work(nc)` -> (status, object) against the hub and answer with it."""
+        async def go():
+            nc = await d3_gateway._connect()
+            try:
+                return await work(nc)
+            finally:
+                await nc.close()
+        try:
+            code, out = asyncio.run(go())
+        except d3_gateway.Err as e:
+            return self._fail(e.code, e.msg, {"Retry-After": "30"} if e.code == 429 else None)
+        except Exception as e:
+            return self._fail(503, f"ai hub unreachable: {type(e).__name__}")
+        self._send(code, out)
+
+    def _upload(self):
+        n = self._length_or_fail()
+        if n is None:
+            return
+        if n > MAX_FILE:
+            return self._fail(413, f"file larger than {MAX_FILE} bytes")  # without waiting for the body
+        name = parse_qs(urlsplit(self.path).query).get("name", [""])[0]
+        suffix = PurePath(name).suffix.lower()
+        if not n or suffix not in SUFFIXES:
+            return self._refuse(422, f"send a non-empty body and ?name=<file name ending in one of {sorted(SUFFIXES)}>")
+        if not _uploads.acquire(blocking=False):
+            return self._refuse(429, "too many uploads at once, retry later", {"Retry-After": "30"})
+        try:
+            self._store(n, suffix)
+        finally:
+            _uploads.release()
+
+    def _store(self, n, suffix):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / ("upload" + suffix)  # never the client's name
+            with open(path, "wb") as f:
+                while n and (chunk := self.rfile.read(min(n, 1 << 20))):
+                    f.write(chunk)
+                    n -= len(chunk)
+            if n:
+                return  # client gave up mid-upload: store nothing
+
+            async def put(nc):
+                if (await (await files._os(nc)).status()).size + path.stat().st_size > MAX_STORE:
+                    raise d3_gateway.Err(507, "the hub's file store is full; files are removed after 24 hours")
+                return 201, {"id": await files.put(nc, path)}
+            self._hub(put)
+
+    def _create_job(self):
+        n = self._length_or_fail()
+        if n is None:
+            return
+        if n > MAX_JOB_BODY:
+            return self._refuse(413, f"body larger than {MAX_JOB_BODY} bytes: send files with POST /v1/files")
+        body = self.rfile.read(n)
+        if len(body) < n:
+            return
+        try:
+            req = json.loads(body)
+            model, action, file = req["model"], req.get("action"), req.get("file")
+            payload = {} if req.get("input") is None else req["input"]
+            assert model and isinstance(model, str) and isinstance(payload, dict)
+            assert action is None or isinstance(action, str)
+        except (ValueError, KeyError, TypeError, AttributeError, AssertionError, RecursionError):
+            return self._fail(422, "body must be a JSON object: string 'model', optional object 'input', "
+                                   "optional string 'file' and 'action'")
+        if bad := sorted(WORKER_PATHS & payload.keys()):
+            return self._fail(422, f"'input' may not set {bad}: upload with POST /v1/files and send 'file'")
+        if file is not None and not (isinstance(file, str) and FILE_ID.fullmatch(file)):
+            return self._fail(422, "'file' must be an id returned by POST /v1/files")
+        self._hub(lambda nc: _queue_job(nc, model, action, payload, file))
+
+    def _has_key(self):
+        auth = self.headers.get("Authorization", "")
+        given = (auth[7:] if auth.startswith("Bearer ") else "", self.headers.get("x-api-key", ""))
+        return any([hmac.compare_digest(g.encode(), KEY.encode()) for g in given])
+
+    def _route(self):
+        if self.command == "POST" and self.path == "/v1/systemone":
+            return super().do_POST()
+        if self.command == "GET" and self.path == "/health":
+            return super().do_GET()
+        path = self.path.split("?", 1)[0]
+        to = None
+        if not any(bad in path for bad in ("..", "%", "\\")):
+            to = next((t for m, p, t in ROUTES if self.command in m and p.fullmatch(path)), None)
+        if not to:
+            return self._refuse(404, "not found: see GET /docs")
+        if to == "docs":
+            return self._docs(path)
+        if to == "ui":
+            return self._ui(path)
+        if not path.startswith("/v1/media/") and not self._has_key():
+            return self._refuse(401, "bad or missing router key: see GET /docs")
+        if to == "catalog":
+            return self._send(200, catalog())
+        if to == "files":
+            return self._upload()
+        if to == "jobs":
+            return self._create_job()
+        if to == "result":
+            jid = path.rsplit("/", 1)[1]
+            return self._hub(lambda nc: _job_result(nc, jid))
+        body = None
+        if self.command == "POST":
+            n = self._length_or_fail()
+            if n is None:
+                return
+            if n > MAX_BODY:
+                return self._fail(413, f"body larger than {MAX_BODY} bytes")
+            body = self.rfile.read(n)
+            if len(body) < n:
+                return  # client gave up mid-upload: forward nothing
+        if to == "model":
+            try:
+                model = json.loads(body)["model"].lower()
+            except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+                return self._fail(400, "body must be a JSON object with a string 'model'")
+            to = "muse-studio" if model.startswith(("muse-", "flow-")) else "9router"
+        self._forward(to, body)
+
+    def _forward(self, name, body):
+        url = urlsplit(MUSE_URL if name == "muse-studio" else NINE_URL)
+        base = None
+        if name == "muse-studio" and LINKED.fullmatch(f"{self.command} {self.path.split('?', 1)[0]}"):
+            base = base_url(self.headers.get_all("Host") or [], self.connection.getsockname())
+        drop = DROP_REQUEST | ({"accept-encoding"} if base else set())  # a compressed answer cannot be rewritten
+        conn = http.client.HTTPConnection(url.hostname, url.port, timeout=min(5, TIMEOUT))
+        key = muse_key() if name == "muse-studio" else ""
+        try:
+            try:
+                conn.connect()
+            except OSError:
+                return self._fail(503, f"{name} is not reachable")
+            conn.sock.settimeout(TIMEOUT)
+            try:
+                conn.putrequest(self.command, self.path, skip_accept_encoding=True)
+                for k, v in _end_to_end(self.headers, drop):
+                    conn.putheader(k, v)
+                if key:
+                    conn.putheader("Authorization", f"Bearer {key}")
+                if body is not None:
+                    conn.putheader("Content-Length", str(len(body)))
+                conn.endheaders(body)
+                resp = conn.getresponse()
+            except TimeoutError:
+                return self._fail(504, f"{name} did not answer within {TIMEOUT:g} s")
+            except (OSError, http.client.HTTPException, ValueError) as e:
+                return self._fail(502, f"{name} request failed: {type(e).__name__}")
+            with resp:
+                self._relay(name, resp, key, base)
+        finally:
+            conn.close()
+
+    def _relay_linked(self, name, resp, base):
+        """A whole JSON answer with its media links pointed at `base`; unreadable JSON is passed on as it came."""
+        try:
+            data = resp.read()
+        except TimeoutError:
+            return self._fail(504, f"{name} did not answer within {TIMEOUT:g} s")
+        except (OSError, http.client.HTTPException) as e:
+            return self._fail(502, f"{name} request failed: {type(e).__name__}")
+        try:
+            out = json.loads(data)
+            if _relink(out, base):
+                data = json.dumps(out).encode()
+        except (ValueError, RecursionError):
+            pass
+        self.send_response(resp.status)
+        for k, v in _end_to_end(resp.headers, DROP_RESPONSE | {"content-length"}):
+            self.send_header(k, v)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _relay(self, name, resp, key, base=None):
+        try:
+            if base and resp.status == 200 and resp.headers.get_content_type() == "application/json":
+                return self._relay_linked(name, resp, base)
+            if resp.status == 401:  # 401 must only ever mean "your router key is wrong"
+                text = resp.read(4000).decode("utf-8", "replace")
+                for secret in filter(None, (KEY, key)):
+                    text = text.replace(secret, "***")
+                return self._fail(502, f"{name} rejected the request (401): {text}")
+            self.send_response(resp.status)
+            for k, v in _end_to_end(resp.headers, DROP_RESPONSE):
+                self.send_header(k, v)
+            self.end_headers()
+            while chunk := resp.read1(65536):
+                self.wfile.write(chunk)
+                self.wfile.flush()
+        except (OSError, http.client.HTTPException):
+            pass  # either side went away mid-stream: close, add nothing
+
+
+def main():
+    global KEY
+    try:
+        KEY = KEY_FILE.read_text(encoding="utf-8-sig").strip()
+    except (OSError, ValueError):
+        KEY = ""
+    if not KEY:
+        sys.exit(f"router key file missing or empty: {KEY_FILE}")
+    host, port = os.environ.get("AI_GATEWAY_HOST", "127.0.0.1"), int(os.environ.get("AI_GATEWAY_PORT", "8131"))
+    print(f"router on {host}:{port} -> 9router, muse-studio, capability {d3_gateway.CAP}", flush=True)
+    d3_gateway.Server((host, port), H).serve_forever()
+
+
+if __name__ == "__main__":
+    main()

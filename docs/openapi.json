@@ -1,0 +1,3223 @@
+{
+ "openapi": "3.1.0",
+ "info": {
+  "title": "AI Hub",
+  "version": "2026-12-25",
+  "summary": "Một địa chỉ và một key cho chat, ảnh, video, chép lời, nhạc và D3 trong LAN",
+  "description": "Tài liệu đầy đủ có ví dụ: http://ai-hub.local:8131/docs (Markdown: /docs.md). Trang quản lý cho người dùng ở /"
+ },
+ "servers": [
+  {
+   "url": "http://ai-hub.local:8131"
+  }
+ ],
+ "security": [
+  {
+   "bearer": []
+  },
+  {
+   "apiKey": []
+  }
+ ],
+ "tags": [
+  {
+   "name": "Chung"
+  },
+  {
+   "name": "Chat"
+  },
+  {
+   "name": "Ảnh"
+  },
+  {
+   "name": "Video"
+  },
+  {
+   "name": "Âm thanh"
+  },
+  {
+   "name": "Model trong LAN"
+  },
+  {
+   "name": "D3"
+  }
+ ],
+ "paths": {
+  "/v1/models": {
+   "get": {
+    "tags": [
+     "Chung"
+    ],
+    "operationId": "listModels",
+    "summary": "Danh sách model đang có",
+    "description": "endpoint cho biết đường gọi của từng model. Lần đầu có thể mất tới 25 giây.",
+    "responses": {
+     "200": {
+      "description": "Danh sách",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ModelList"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Sai hoặc thiếu key của router",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/health": {
+   "get": {
+    "tags": [
+     "Chung"
+    ],
+    "operationId": "health",
+    "summary": "Hub và các model chạy trong LAN còn sống không",
+    "security": [],
+    "responses": {
+     "200": {
+      "description": "Hub chạy",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "gateway": {
+           "type": "string"
+          },
+          "registry": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "properties": {
+             "machine": {
+              "type": "string"
+             },
+             "capability": {
+              "type": "string"
+             },
+             "state": {
+              "type": "string",
+              "enum": [
+               "ready",
+               "loadable",
+               "busy",
+               "offline"
+              ]
+             },
+             "age": {
+              "type": "number",
+              "description": "Giây từ lần báo gần nhất"
+             },
+             "vram_total_mb": {
+              "type": [
+               "integer",
+               "null"
+              ]
+             },
+             "vram_free_mb": {
+              "type": [
+               "integer",
+               "null"
+              ]
+             },
+             "device": {
+              "type": [
+               "string",
+               "null"
+              ],
+              "description": "cuda hoặc cpu"
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Không tới được hub",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/chat/completions": {
+   "post": {
+    "tags": [
+     "Chat"
+    ],
+    "operationId": "createChatCompletion",
+    "summary": "Chat, dạng OpenAI Chat Completions",
+    "parameters": [
+     {
+      "name": "X-9Router-Token-Saver",
+      "in": "header",
+      "required": false,
+      "description": "Gửi 'off' để dịch vụ phía sau không tự chèn hướng dẫn viết code vào câu chat (model không phải muse-*)",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "off"
+       ]
+      }
+     },
+     {
+      "name": "X-Muse2api-Tool-Protocol",
+      "in": "header",
+      "required": false,
+      "description": "Gửi '1' để muse-spark gọi hàm",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "1"
+       ]
+      }
+     },
+     {
+      "name": "X-Session-Id",
+      "in": "header",
+      "required": false,
+      "description": "Chỉ muse-spark: nối tiếp một cuộc trò chuyện trong 10 phút",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "model": {
+          "type": "string",
+          "description": "id có kind=chat trong GET /v1/models, ví dụ cx/gpt-6-luna, muse-spark, free"
+         },
+         "messages": {
+          "type": "array",
+          "items": {
+           "type": "object"
+          },
+          "description": "role: system, user, assistant, tool; content là chuỗi hoặc mảng phần text, image_url"
+         },
+         "stream": {
+          "type": "boolean",
+          "default": false,
+          "description": "true: trả SSE từng phần"
+         },
+         "tools": {
+          "type": "array",
+          "items": {
+           "type": "object"
+          }
+         },
+         "tool_choice": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "object"
+           }
+          ]
+         },
+         "reasoning_effort": {
+          "type": "string",
+          "description": "Mức suy nghĩ, tuỳ model: low, medium, high..."
+         },
+         "max_tokens": {
+          "type": "integer",
+          "description": "cx/* và muse-* bỏ qua"
+         },
+         "response_format": {
+          "type": "object",
+          "description": "cx/* bỏ qua; muse-spark có theo"
+         }
+        },
+        "required": [
+         "model",
+         "messages"
+        ]
+       },
+       "example": {
+        "model": "cx/gpt-6-luna",
+        "messages": [
+         {
+          "role": "system",
+          "content": "Trả lời một từ."
+         },
+         {
+          "role": "user",
+          "content": "Thủ đô của Pháp?"
+         }
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Câu trả lời, hoặc các sự kiện SSE khi stream là true",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ChatCompletion"
+        }
+       },
+       "text/event-stream": {
+        "schema": {
+         "type": "string"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "Yêu cầu sai",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Sai hoặc thiếu key của router",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "Không tìm thấy",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "411": {
+      "description": "Thiếu Content-Length",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "413": {
+      "description": "Quá lớn",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "502": {
+      "description": "Dịch vụ phía sau lỗi hoặc từ chối",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Dịch vụ hoặc máy chạy model không sẵn sàng",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "504": {
+      "description": "Quá thời gian chờ",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/responses": {
+   "post": {
+    "tags": [
+     "Chat"
+    ],
+    "operationId": "createResponse",
+    "summary": "Chat, dạng OpenAI Responses; dùng khi cần JSON đúng schema từ cx/*",
+    "parameters": [
+     {
+      "name": "X-9Router-Token-Saver",
+      "in": "header",
+      "required": false,
+      "description": "Gửi 'off' để dịch vụ phía sau không tự chèn hướng dẫn viết code vào câu chat (model không phải muse-*)",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "off"
+       ]
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "model": {
+          "type": "string",
+          "description": "id có kind=chat trong GET /v1/models, ví dụ cx/gpt-6-luna, muse-spark, free"
+         },
+         "input": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "array",
+            "items": {
+             "type": "object"
+            }
+           }
+          ]
+         },
+         "instructions": {
+          "type": "string",
+          "description": "Lời dặn hệ thống, nên luôn gửi"
+         },
+         "stream": {
+          "type": "boolean",
+          "default": false
+         },
+         "text": {
+          "type": "object",
+          "properties": {
+           "format": {
+            "type": "object",
+            "description": "{type: json_schema, name, strict, schema}"
+           }
+          }
+         }
+        },
+        "required": [
+         "model",
+         "input"
+        ]
+       },
+       "example": {
+        "model": "cx/gpt-6-luna",
+        "instructions": "Trả lời một từ.",
+        "input": "Thủ đô của Ý?"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Câu trả lời nằm ở output[].content[].text của mục type=message",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       },
+       "text/event-stream": {
+        "schema": {
+         "type": "string"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "Yêu cầu sai",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Sai hoặc thiếu key của router",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "Không tìm thấy",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "411": {
+      "description": "Thiếu Content-Length",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "413": {
+      "description": "Quá lớn",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "502": {
+      "description": "Dịch vụ phía sau lỗi hoặc từ chối",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Dịch vụ hoặc máy chạy model không sẵn sàng",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "504": {
+      "description": "Quá thời gian chờ",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/messages": {
+   "post": {
+    "tags": [
+     "Chat"
+    ],
+    "operationId": "createMessage",
+    "summary": "Chat, dạng Anthropic Messages",
+    "parameters": [
+     {
+      "name": "anthropic-version",
+      "in": "header",
+      "required": false,
+      "description": "Ví dụ 2023-06-01",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "X-9Router-Token-Saver",
+      "in": "header",
+      "required": false,
+      "description": "Gửi 'off' để dịch vụ phía sau không tự chèn hướng dẫn viết code vào câu chat (model không phải muse-*)",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "off"
+       ]
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "model": {
+          "type": "string",
+          "description": "id có kind=chat trong GET /v1/models, ví dụ cx/gpt-6-luna, muse-spark, free"
+         },
+         "max_tokens": {
+          "type": "integer"
+         },
+         "system": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "array",
+            "items": {
+             "type": "object"
+            }
+           }
+          ]
+         },
+         "messages": {
+          "type": "array",
+          "items": {
+           "type": "object"
+          }
+         },
+         "stream": {
+          "type": "boolean",
+          "default": false
+         }
+        },
+        "required": [
+         "model",
+         "max_tokens",
+         "messages"
+        ]
+       },
+       "example": {
+        "model": "cx/gpt-6-luna",
+        "max_tokens": 100,
+        "system": "Trả lời một từ.",
+        "messages": [
+         {
+          "role": "user",
+          "content": "Thủ đô của Nhật?"
+         }
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Câu trả lời nằm ở content[] có type=text",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       },
+       "text/event-stream": {
+        "schema": {
+         "type": "string"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "Yêu cầu sai",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Sai hoặc thiếu key của router",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "Không tìm thấy",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "411": {
+      "description": "Thiếu Content-Length",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "413": {
+      "description": "Quá lớn",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "502": {
+      "description": "Dịch vụ phía sau lỗi hoặc từ chối",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Dịch vụ hoặc máy chạy model không sẵn sàng",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "504": {
+      "description": "Quá thời gian chờ",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/images/generations": {
+   "post": {
+    "tags": [
+     "Ảnh"
+    ],
+    "operationId": "createImage",
+    "summary": "Tạo một ảnh, chờ tới khi xong",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "model": {
+          "type": "string",
+          "description": "id có kind=image: muse-image, flow-image, cx/gpt-image-2..."
+         },
+         "prompt": {
+          "type": "string",
+          "description": "Mô tả ảnh. flow-image: tối đa 15.000 ký tự"
+         },
+         "aspect_ratio": {
+          "type": "string",
+          "description": "16:9, 9:16, 1:1, 4:3 hoặc 3:4"
+         },
+         "response_format": {
+          "type": "string",
+          "enum": [
+           "url",
+           "b64_json"
+          ],
+          "default": "url"
+         },
+         "images": {
+          "type": "array",
+          "items": {
+           "anyOf": [
+            {
+             "type": "string"
+            },
+            {
+             "type": "object"
+            }
+           ]
+          },
+          "maxItems": 10,
+          "description": "File mẫu: data URL, link công khai hoặc base64. Tối đa 10 file, 40 MB mỗi file, 100 MB tổng. flow-image chỉ nhận ảnh"
+         },
+         "timeout": {
+          "type": "integer",
+          "minimum": 10,
+          "maximum": 600,
+          "default": 240,
+          "description": "Giây, chỉ muse-* và flow-*"
+         },
+         "async": {
+          "type": "boolean",
+          "default": false,
+          "description": "Chỉ Muse: trả tác vụ ngay (202)"
+         },
+         "profile": {
+          "type": "string",
+          "default": "auto",
+          "description": "Chỉ Flow: auto hoặc tên tài khoản"
+         }
+        },
+        "required": [
+         "model",
+         "prompt"
+        ]
+       },
+       "example": {
+        "model": "muse-image",
+        "prompt": "thuyền giấy đỏ trên mặt hồ",
+        "aspect_ratio": "16:9"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Ảnh: data[0].url (muse-*, flow-*) hoặc data[0].b64_json (cx/*)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ImageResult"
+        }
+       }
+      }
+     },
+     "202": {
+      "description": "Tác vụ, khi async là true",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Task"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "Yêu cầu sai",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Sai hoặc thiếu key của router",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "402": {
+      "description": "Tài khoản Flow hết credit",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "411": {
+      "description": "Thiếu Content-Length",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "413": {
+      "description": "Quá lớn",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Trường sai hoặc thiếu",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "Đang bận, thử lại sau",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "502": {
+      "description": "Dịch vụ phía sau lỗi hoặc từ chối",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Dịch vụ hoặc máy chạy model không sẵn sàng",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "504": {
+      "description": "Quá thời gian chờ",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/images/edits": {
+   "post": {
+    "tags": [
+     "Ảnh"
+    ],
+    "operationId": "editImage",
+    "summary": "Sửa hoặc ghép ảnh bằng Muse hoặc Flow",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "multipart/form-data": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "model": {
+          "type": "string",
+          "default": "muse-image"
+         },
+         "prompt": {
+          "type": "string",
+          "description": "Gọi tên ảnh bằng @Image1, @Image2"
+         },
+         "image": {
+          "type": "array",
+          "items": {
+           "type": "string",
+           "contentMediaType": "application/octet-stream"
+          },
+          "description": "Lặp lại trường này cho nhiều ảnh"
+         },
+         "aspect_ratio": {
+          "type": "string",
+          "description": "16:9, 9:16, 1:1, 4:3 hoặc 3:4"
+         },
+         "response_format": {
+          "type": "string",
+          "enum": [
+           "url",
+           "b64_json"
+          ]
+         },
+         "async": {
+          "type": "boolean"
+         },
+         "timeout": {
+          "type": "integer",
+          "minimum": 10,
+          "maximum": 600
+         }
+        },
+        "required": [
+         "image"
+        ]
+       }
+      },
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "model": {
+          "type": "string",
+          "default": "muse-image"
+         },
+         "prompt": {
+          "type": "string",
+          "description": "Mô tả ảnh. flow-image: tối đa 15.000 ký tự"
+         },
+         "aspect_ratio": {
+          "type": "string",
+          "description": "16:9, 9:16, 1:1, 4:3 hoặc 3:4"
+         },
+         "response_format": {
+          "type": "string",
+          "enum": [
+           "url",
+           "b64_json"
+          ],
+          "default": "url"
+         },
+         "images": {
+          "type": "array",
+          "items": {
+           "anyOf": [
+            {
+             "type": "string"
+            },
+            {
+             "type": "object"
+            }
+           ]
+          },
+          "maxItems": 10,
+          "description": "File mẫu: data URL, link công khai hoặc base64. Tối đa 10 file, 40 MB mỗi file, 100 MB tổng. flow-image chỉ nhận ảnh"
+         },
+         "timeout": {
+          "type": "integer",
+          "minimum": 10,
+          "maximum": 600,
+          "default": 240,
+          "description": "Giây, chỉ muse-* và flow-*"
+         },
+         "async": {
+          "type": "boolean"
+         }
+        },
+        "required": [
+         "images"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Ảnh",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ImageResult"
+        }
+       }
+      }
+     },
+     "202": {
+      "description": "Tác vụ, khi async là true",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Task"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "Yêu cầu sai",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Sai hoặc thiếu key của router",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "411": {
+      "description": "Thiếu Content-Length",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "413": {
+      "description": "Quá lớn",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "502": {
+      "description": "Dịch vụ phía sau lỗi hoặc từ chối",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Dịch vụ hoặc máy chạy model không sẵn sàng",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "504": {
+      "description": "Quá thời gian chờ",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/images/tasks": {
+   "post": {
+    "tags": [
+     "Ảnh"
+    ],
+    "operationId": "createImageTask",
+    "summary": "Tạo ảnh Muse không phải chờ",
+    "parameters": [
+     {
+      "name": "Idempotency-Key",
+      "in": "header",
+      "required": false,
+      "description": "Gửi lại cùng key và nội dung thì nhận lại tác vụ cũ, kể cả tác vụ đã hỏng",
+      "schema": {
+       "type": "string",
+       "maxLength": 256
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "model": {
+          "type": "string",
+          "default": "muse-image",
+          "enum": [
+           "muse-image",
+           "muse-image-2.0"
+          ]
+         },
+         "prompt": {
+          "type": "string",
+          "description": "Mô tả ảnh. flow-image: tối đa 15.000 ký tự"
+         },
+         "aspect_ratio": {
+          "type": "string",
+          "description": "16:9, 9:16, 1:1, 4:3 hoặc 3:4"
+         },
+         "response_format": {
+          "type": "string",
+          "enum": [
+           "url",
+           "b64_json"
+          ],
+          "default": "url"
+         },
+         "images": {
+          "type": "array",
+          "items": {
+           "anyOf": [
+            {
+             "type": "string"
+            },
+            {
+             "type": "object"
+            }
+           ]
+          },
+          "maxItems": 10,
+          "description": "Chỉ Muse. File mẫu: data URL, link công khai hoặc base64. Tối đa 10 file, 40 MB mỗi file, 100 MB tổng."
+         },
+         "timeout": {
+          "type": "integer",
+          "minimum": 10,
+          "maximum": 600,
+          "default": 240,
+          "description": "Giây, chỉ muse-* và flow-*"
+         }
+        },
+        "required": [
+         "prompt"
+        ]
+       },
+       "example": {
+        "model": "muse-image",
+        "prompt": "thuyền giấy đỏ"
+       }
+      }
+     }
+    },
+    "responses": {
+     "202": {
+      "description": "Tác vụ đã nhận",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Task"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "Yêu cầu sai",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Sai hoặc thiếu key của router",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "Idempotency-Key đã dùng cho yêu cầu khác",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "411": {
+      "description": "Thiếu Content-Length",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "413": {
+      "description": "Quá lớn",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Trường sai hoặc thiếu",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "Đang bận, thử lại sau",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "502": {
+      "description": "Dịch vụ phía sau lỗi hoặc từ chối",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Dịch vụ hoặc máy chạy model không sẵn sàng",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/images/tasks/{id}": {
+   "get": {
+    "tags": [
+     "Ảnh"
+    ],
+    "operationId": "getImageTask",
+    "summary": "Trạng thái và kết quả của tác vụ ảnh",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "id của tác vụ",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Trạng thái (200 cả khi failed)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Task"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Sai hoặc thiếu key của router",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "Không tìm thấy",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "502": {
+      "description": "Dịch vụ phía sau lỗi hoặc từ chối",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Dịch vụ hoặc máy chạy model không sẵn sàng",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/images/tasks/{id}/content": {
+   "get": {
+    "tags": [
+     "Ảnh"
+    ],
+    "operationId": "downloadImageTask",
+    "summary": "Tải ảnh của tác vụ đã xong",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "id của tác vụ",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Nội dung file",
+      "content": {
+       "image/webp": {
+        "schema": {
+         "type": "string",
+         "contentMediaType": "application/octet-stream"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Sai hoặc thiếu key của router",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "Không tìm thấy",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "502": {
+      "description": "Dịch vụ phía sau lỗi hoặc từ chối",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Dịch vụ hoặc máy chạy model không sẵn sàng",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/videos": {
+   "post": {
+    "tags": [
+     "Video"
+    ],
+    "operationId": "createVideo",
+    "summary": "Tạo video; trả tác vụ ngay",
+    "description": "flow-video tiêu credit Google Flow của chủ hub, và mỗi lần gửi là một video mới.",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "model": {
+          "type": "string",
+          "enum": [
+           "muse-video",
+           "muse-video-2.0",
+           "flow-video"
+          ],
+          "default": "muse-video"
+         },
+         "prompt": {
+          "type": "string"
+         },
+         "duration": {
+          "type": "integer",
+          "description": "Giây. Muse 4-30 (mặc định 6), Flow 3-10 (mặc định 5)"
+         },
+         "aspect_ratio": {
+          "type": "string",
+          "description": "Muse: 21:9, 16:9, 4:3, 1:1, 3:4, 9:16. Flow: 16:9, 9:16"
+         },
+         "resolution": {
+          "type": "string",
+          "description": "Flow: 360p hoặc 720p"
+         },
+         "images": {
+          "type": "array",
+          "items": {
+           "anyOf": [
+            {
+             "type": "string"
+            },
+            {
+             "type": "object"
+            }
+           ]
+          },
+          "maxItems": 10,
+          "description": "File mẫu: data URL, link công khai hoặc base64. Tối đa 10 file, 40 MB mỗi file, 100 MB tổng. flow-video nhận ảnh và video"
+         },
+         "videos": {
+          "type": "array",
+          "items": {
+           "anyOf": [
+            {
+             "type": "string"
+            },
+            {
+             "type": "object"
+            }
+           ]
+          },
+          "description": "Video mẫu. Muse: tới 120 giây. Flow: đoạn sửa tới 10 giây (15 giây với gói AI Plus, Pro, Ultra)"
+         },
+         "video_mode": {
+          "type": "string",
+          "enum": [
+           "edit",
+           "extend"
+          ],
+          "description": "edit sửa video, extend nối dài. flow-video cần đúng một video"
+         },
+         "profile": {
+          "type": "string",
+          "default": "auto",
+          "description": "Chỉ Flow"
+         },
+         "timeout": {
+          "type": "integer",
+          "minimum": 10,
+          "maximum": 600,
+          "default": 600
+         }
+        },
+        "required": [
+         "prompt"
+        ]
+       },
+       "example": {
+        "model": "flow-video",
+        "prompt": "thuyền giấy trôi trên hồ",
+        "duration": 5,
+        "aspect_ratio": "16:9",
+        "resolution": "720p"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Tác vụ đã nhận",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Task"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "Yêu cầu sai",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Sai hoặc thiếu key của router",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "411": {
+      "description": "Thiếu Content-Length",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "413": {
+      "description": "Quá lớn",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Trường sai hoặc thiếu",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "502": {
+      "description": "Dịch vụ phía sau lỗi hoặc từ chối",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Dịch vụ hoặc máy chạy model không sẵn sàng",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/videos/{id}": {
+   "get": {
+    "tags": [
+     "Video"
+    ],
+    "operationId": "getVideo",
+    "summary": "Trạng thái và kết quả của tác vụ video",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "id của tác vụ",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Trạng thái (200 cả khi failed)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Task"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Sai hoặc thiếu key của router",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "Không tìm thấy",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "502": {
+      "description": "Dịch vụ phía sau lỗi hoặc từ chối",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Dịch vụ hoặc máy chạy model không sẵn sàng",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/videos/{id}/content": {
+   "get": {
+    "tags": [
+     "Video"
+    ],
+    "operationId": "downloadVideo",
+    "summary": "Tải video đã xong",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "id của tác vụ",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Nội dung file",
+      "content": {
+       "video/mp4": {
+        "schema": {
+         "type": "string",
+         "contentMediaType": "application/octet-stream"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Sai hoặc thiếu key của router",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "Không tìm thấy",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "502": {
+      "description": "Dịch vụ phía sau lỗi hoặc từ chối",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Dịch vụ hoặc máy chạy model không sẵn sàng",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/media/{name}": {
+   "get": {
+    "tags": [
+     "Ảnh",
+     "Video"
+    ],
+    "operationId": "getMedia",
+    "summary": "Mở ảnh hoặc video theo link trong url; không cần key",
+    "security": [],
+    "parameters": [
+     {
+      "name": "name",
+      "in": "path",
+      "required": true,
+      "description": "Tên file trong link",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "Range",
+      "in": "header",
+      "required": false,
+      "description": "Tải một đoạn, ví dụ bytes=0-99",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Nội dung file",
+      "content": {
+       "application/octet-stream": {
+        "schema": {
+         "type": "string",
+         "contentMediaType": "application/octet-stream"
+        }
+       }
+      }
+     },
+     "206": {
+      "description": "Một đoạn của file",
+      "content": {
+       "application/octet-stream": {
+        "schema": {
+         "type": "string",
+         "contentMediaType": "application/octet-stream"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "Không tìm thấy",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "502": {
+      "description": "Dịch vụ phía sau lỗi hoặc từ chối",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Dịch vụ hoặc máy chạy model không sẵn sàng",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/audio/transcriptions": {
+   "post": {
+    "tags": [
+     "Âm thanh"
+    ],
+    "operationId": "transcribe",
+    "summary": "Chép lời từ âm thanh",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "multipart/form-data": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "file": {
+          "type": "string",
+          "contentMediaType": "application/octet-stream"
+         },
+         "model": {
+          "type": "string",
+          "enum": [
+           "cx/transcribe"
+          ]
+         },
+         "response_format": {
+          "type": "string",
+          "enum": [
+           "json",
+           "text"
+          ],
+          "default": "json"
+         }
+        },
+        "required": [
+         "file",
+         "model"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Lời",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "text": {
+           "type": "string"
+          }
+         }
+        },
+        "example": {
+         "text": "The quick brown fox jumps over the lazy dog."
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "Yêu cầu sai",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Sai hoặc thiếu key của router",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "411": {
+      "description": "Thiếu Content-Length",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "413": {
+      "description": "Quá lớn",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "502": {
+      "description": "Dịch vụ phía sau lỗi hoặc từ chối",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Dịch vụ hoặc máy chạy model không sẵn sàng",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "504": {
+      "description": "Quá thời gian chờ",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/audio/speech": {
+   "post": {
+    "tags": [
+     "Âm thanh"
+    ],
+    "operationId": "speak",
+    "summary": "Đọc chữ thành tiếng; hiện chưa có model nào",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "model": {
+          "type": "string",
+          "description": "id có kind=tts"
+         },
+         "input": {
+          "type": "string"
+         },
+         "voice": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "model",
+         "input"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Âm thanh",
+      "content": {
+       "audio/mpeg": {
+        "schema": {
+         "type": "string",
+         "contentMediaType": "application/octet-stream"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "Yêu cầu sai",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Sai hoặc thiếu key của router",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "411": {
+      "description": "Thiếu Content-Length",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "413": {
+      "description": "Quá lớn",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "502": {
+      "description": "Dịch vụ phía sau lỗi hoặc từ chối",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Dịch vụ hoặc máy chạy model không sẵn sàng",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "504": {
+      "description": "Quá thời gian chờ",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/embeddings": {
+   "post": {
+    "tags": [
+     "Chat"
+    ],
+    "operationId": "createEmbedding",
+    "summary": "Vector của văn bản; hiện chưa có model nào",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "model": {
+          "type": "string",
+          "description": "id có kind=embedding"
+         },
+         "input": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "array",
+            "items": {
+             "type": "string"
+            }
+           }
+          ]
+         }
+        },
+        "required": [
+         "model",
+         "input"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Vector",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "Yêu cầu sai",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Sai hoặc thiếu key của router",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "411": {
+      "description": "Thiếu Content-Length",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "413": {
+      "description": "Quá lớn",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "502": {
+      "description": "Dịch vụ phía sau lỗi hoặc từ chối",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Dịch vụ hoặc máy chạy model không sẵn sàng",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "504": {
+      "description": "Quá thời gian chờ",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/files": {
+   "post": {
+    "tags": [
+     "Model trong LAN"
+    ],
+    "operationId": "uploadFile",
+    "summary": "Gửi một file âm thanh hoặc video cho /v1/jobs",
+    "description": "Thân yêu cầu là chính nội dung file, không phải form. File bị xoá sau 24 giờ.",
+    "parameters": [
+     {
+      "name": "name",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string"
+      },
+      "example": "bai-hat.mp3",
+      "description": "Tên file; chỉ phần đuôi được dùng: .wav .mp3 .flac .ogg .oga .opus .m4a .aac .aif .aiff .wma .mp4 .mov .mkv .webm"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "description": "1 byte tới 200 MB",
+     "content": {
+      "application/octet-stream": {
+       "schema": {
+        "type": "string",
+        "contentMediaType": "application/octet-stream"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Đã nhận",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "id": {
+           "type": "string",
+           "description": "Dùng cho trường file của /v1/jobs"
+          }
+         },
+         "required": [
+          "id"
+         ]
+        },
+        "example": {
+         "id": "1eb04d975871139a626b808d.mp3"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "Yêu cầu sai",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Sai hoặc thiếu key của router",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "411": {
+      "description": "Thiếu Content-Length",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "413": {
+      "description": "Quá lớn",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Trường sai hoặc thiếu",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "Đang bận, thử lại sau",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Dịch vụ hoặc máy chạy model không sẵn sàng",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "507": {
+      "description": "Kho file của hub đầy",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/jobs": {
+   "post": {
+    "tags": [
+     "Model trong LAN",
+     "D3"
+    ],
+    "operationId": "createJob",
+    "summary": "Tạo job cho một model chạy trong LAN",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "model": {
+          "type": "string",
+          "examples": [
+           "audiobox",
+           "clap-mood",
+           "muq-eval",
+           "moss-music",
+           "music2emotion",
+           "d3"
+          ],
+          "description": "id có endpoint=/v1/jobs trong GET /v1/models, hoặc d3"
+         },
+         "file": {
+          "type": "string",
+          "description": "id do POST /v1/files trả về. Bắt buộc với model nhạc, trừ khi gửi input.audio_b64. Không dùng với d3"
+         },
+         "action": {
+          "type": "string",
+          "description": "Chỉ cần khi model có nhiều hành động: d3 dùng systemone"
+         },
+         "input": {
+          "type": "object",
+          "description": "Tuỳ chọn của model. clap-mood: labels, template. moss-music: prompt (bắt buộc), max_new_tokens. d3: thân của /v1/systemone. Mọi model nhạc: audio_b64 thay cho file"
+         }
+        },
+        "required": [
+         "model"
+        ]
+       },
+       "example": {
+        "model": "clap-mood",
+        "file": "1eb04d975871139a626b808d.mp3",
+        "input": {
+         "labels": [
+          "piano ballad",
+          "synth pop"
+         ]
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "202": {
+      "description": "Đã xếp hàng",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Job"
+        },
+        "example": {
+         "id": "db355835744b4828acc26d4fa7ac908f",
+         "status": "queued"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Sai hoặc thiếu key của router",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "411": {
+      "description": "Thiếu Content-Length",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "413": {
+      "description": "Quá lớn",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Trường sai hoặc thiếu",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "Đang bận, thử lại sau",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Dịch vụ hoặc máy chạy model không sẵn sàng",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/jobs/{id}": {
+   "get": {
+    "tags": [
+     "Model trong LAN",
+     "D3"
+    ],
+    "operationId": "getJob",
+    "summary": "Trạng thái và kết quả của job",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "id của job",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Trạng thái (200 cả khi failed)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Job"
+        },
+        "example": {
+         "id": "db355835744b4828acc26d4fa7ac908f",
+         "status": "completed",
+         "result": {
+          "scores": {
+           "MI": 3.814
+          }
+         },
+         "machine": "WORKER-PC",
+         "seconds": 67.313
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Sai hoặc thiếu key của router",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "Không tìm thấy",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Dịch vụ hoặc máy chạy model không sẵn sàng",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/systemone": {
+   "post": {
+    "tags": [
+     "D3"
+    ],
+    "operationId": "askD3",
+    "summary": "Hỏi D3 về một nội dung, nhận xác suất; không cần key",
+    "security": [],
+    "description": "Yêu cầu đầu tiên sau 10 phút không dùng phải chờ D3 bật lại, 30 giây tới 2 phút.",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "questions": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+           "type": "object",
+           "properties": {
+            "type": {
+             "type": "string",
+             "enum": [
+              "choice",
+              "noul",
+              "score"
+             ]
+            },
+            "instructions": {
+             "type": "string",
+             "description": "Câu hỏi. Luôn gửi: thiếu hoặc viết sai tên trường này thì không báo lỗi"
+            },
+            "criteria": {
+             "description": "choice: object {tên: mô tả}, 1-255 lựa chọn, bắt buộc. noul: object chỉ có khoá true và false, không bắt buộc. score: danh sách 2-10 bậc khác nhau, thấp trước, bắt buộc",
+             "anyOf": [
+              {
+               "type": "object"
+              },
+              {
+               "type": "array",
+               "minItems": 2,
+               "maxItems": 10
+              }
+             ]
+            }
+           },
+           "required": [
+            "type"
+           ]
+          },
+          "description": "{tên câu hỏi: câu hỏi}"
+         },
+         "state": {
+          "description": "Nội dung cần đọc: chuỗi hoặc JSON bất kỳ"
+         },
+         "images": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          },
+          "description": "data URL PNG, JPEG, WebP; mỗi ảnh tối đa 8 MB và 16 megapixel"
+         },
+         "videos": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          },
+          "description": "data URL video/mp4, video/webm, video/quicktime, video/x-matroska; mỗi video tối đa 32 MB và 300 giây"
+         },
+         "model": {
+          "description": "Bị bỏ qua"
+         }
+        },
+        "required": [
+         "questions"
+        ],
+        "additionalProperties": false
+       },
+       "example": {
+        "state": "Đơn hàng tới nơi bị vỡ. Khách còn hoá đơn.",
+        "questions": {
+         "con_hoa_don": {
+          "type": "noul",
+          "instructions": "Khách còn hoá đơn không?"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Câu trả lời theo tên câu hỏi",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Decision"
+        },
+        "example": {
+         "model": "d3-mini",
+         "answers": {
+          "con_hoa_don": {
+           "type": "noul",
+           "noul": 0.9984
+          }
+         },
+         "usage": {
+          "input_tokens": 120,
+          "output_tokens": 0
+         }
+        }
+       }
+      }
+     },
+     "413": {
+      "description": "Quá lớn",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PlainError"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Trường sai hoặc thiếu",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PlainError"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "Đang bận, thử lại sau",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PlainError"
+        }
+       }
+      }
+     },
+     "502": {
+      "description": "Dịch vụ phía sau lỗi hoặc từ chối",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PlainError"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Dịch vụ hoặc máy chạy model không sẵn sàng",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PlainError"
+        }
+       }
+      }
+     },
+     "504": {
+      "description": "Quá thời gian chờ",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PlainError"
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "components": {
+  "securitySchemes": {
+   "bearer": {
+    "type": "http",
+    "scheme": "bearer"
+   },
+   "apiKey": {
+    "type": "apiKey",
+    "in": "header",
+    "name": "x-api-key"
+   }
+  },
+  "schemas": {
+   "Error": {
+    "type": "object",
+    "properties": {
+     "error": {
+      "type": "object",
+      "properties": {
+       "message": {
+        "type": "string",
+        "description": "Lý do, viết cho người đọc"
+       },
+       "type": {
+        "type": "string",
+        "description": "router_error: hub tự trả lời; giá trị khác: lỗi của dịch vụ phía sau"
+       },
+       "code": {
+        "description": "Số hoặc chuỗi"
+       }
+      },
+      "required": [
+       "message"
+      ]
+     }
+    },
+    "required": [
+     "error"
+    ]
+   },
+   "PlainError": {
+    "type": "object",
+    "properties": {
+     "error": {
+      "type": "string",
+      "description": "Lý do"
+     }
+    },
+    "required": [
+     "error"
+    ]
+   },
+   "ModelList": {
+    "type": "object",
+    "properties": {
+     "object": {
+      "type": "string",
+      "enum": [
+       "list"
+      ]
+     },
+     "data": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Model"
+      }
+     },
+     "sources": {
+      "type": "object",
+      "additionalProperties": {
+       "type": "string",
+       "enum": [
+        "ready",
+        "offline"
+       ]
+      },
+      "description": "Nguồn offline thì model của nó không có trong data"
+     }
+    },
+    "required": [
+     "object",
+     "data",
+     "sources"
+    ]
+   },
+   "Model": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "description": "Gửi lại đúng từng ký tự"
+     },
+     "object": {
+      "type": "string",
+      "enum": [
+       "model"
+      ]
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "chat",
+       "image",
+       "video",
+       "stt",
+       "tts",
+       "embedding",
+       "local",
+       "decision"
+      ]
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "ready",
+       "busy",
+       "loadable",
+       "offline"
+      ],
+      "description": "ready: gọi được ngay; busy: đang bận; loadable: lần đầu phải nạp; offline: không dùng được"
+     },
+     "endpoint": {
+      "type": "string",
+      "description": "Đường gọi của model"
+     },
+     "machines": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "machine": {
+         "type": "string"
+        },
+        "state": {
+         "type": "string"
+        },
+        "vram_total_mb": {
+         "type": [
+          "integer",
+          "null"
+         ]
+        },
+        "vram_free_mb": {
+         "type": [
+          "integer",
+          "null"
+         ]
+        },
+        "device": {
+         "type": [
+          "string",
+          "null"
+         ],
+         "description": "cuda hoặc cpu"
+        },
+        "reason": {
+         "type": "string",
+         "description": "Chỉ có khi state là offline: no_heartbeat (máy ngừng báo) hoặc stopped (model không chạy)"
+        }
+       }
+      },
+      "description": "Chỉ với model chạy trong LAN"
+     },
+     "reason": {
+      "type": "string",
+      "description": "Chỉ có khi status là offline: proxy_failed, no_account, no_profile, bridge_down, no_heartbeat, stopped; có thể thêm mã mới"
+     }
+    },
+    "required": [
+     "id",
+     "object",
+     "kind",
+     "status",
+     "endpoint"
+    ]
+   },
+   "ChatCompletion": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "object": {
+      "type": "string"
+     },
+     "created": {
+      "type": "integer"
+     },
+     "model": {
+      "type": "string",
+      "description": "Model đã trả lời"
+     },
+     "choices": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "index": {
+         "type": "integer"
+        },
+        "finish_reason": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "message": {
+         "type": "object",
+         "properties": {
+          "role": {
+           "type": "string"
+          },
+          "content": {
+           "type": [
+            "string",
+            "null"
+           ]
+          },
+          "tool_calls": {
+           "type": "array",
+           "items": {
+            "type": "object"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "usage": {
+      "type": "object"
+     }
+    },
+    "required": [
+     "choices"
+    ]
+   },
+   "ImageResult": {
+    "type": "object",
+    "properties": {
+     "created": {
+      "type": "integer"
+     },
+     "data": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "url": {
+         "type": "string",
+         "description": "Mở được không cần key, giữ 3 ngày"
+        },
+        "b64_json": {
+         "type": "string",
+         "description": "Ảnh dạng base64"
+        },
+        "revised_prompt": {
+         "type": "string"
+        }
+       }
+      }
+     }
+    },
+    "required": [
+     "data"
+    ]
+   },
+   "Task": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "task_id": {
+      "type": "string",
+      "description": "Giống id"
+     },
+     "object": {
+      "type": "string",
+      "enum": [
+       "image.task",
+       "video.task"
+      ]
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "queued",
+       "processing",
+       "completed",
+       "failed"
+      ]
+     },
+     "progress": {
+      "type": "integer",
+      "description": "0-100"
+     },
+     "created_at": {
+      "type": "integer"
+     },
+     "url": {
+      "type": "string",
+      "description": "Có khi completed"
+     },
+     "data": {
+      "type": "array",
+      "items": {
+       "type": "object"
+      }
+     },
+     "error": {
+      "description": "Có khi failed"
+     }
+    },
+    "required": [
+     "id",
+     "status"
+    ]
+   },
+   "Job": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "queued",
+       "completed",
+       "failed"
+      ],
+      "description": "queued: đang chờ hoặc đang chạy"
+     },
+     "result": {
+      "type": "object",
+      "description": "Có khi completed; nội dung tuỳ model"
+     },
+     "error": {
+      "type": "string",
+      "description": "Có khi failed"
+     },
+     "machine": {
+      "type": "string",
+      "description": "Máy đã chạy"
+     },
+     "seconds": {
+      "type": "number",
+      "description": "Gồm cả lúc nạp model, không gồm lúc xếp hàng"
+     }
+    },
+    "required": [
+     "id",
+     "status"
+    ]
+   },
+   "Decision": {
+    "type": "object",
+    "properties": {
+     "model": {
+      "type": "string"
+     },
+     "answers": {
+      "type": "object",
+      "additionalProperties": {
+       "type": "object",
+       "properties": {
+        "type": {
+         "type": "string",
+         "enum": [
+          "choice",
+          "noul",
+          "score"
+         ]
+        },
+        "choice": {
+         "type": "string",
+         "description": "choice: lựa chọn có xác suất cao nhất"
+        },
+        "noul": {
+         "type": "number",
+         "description": "noul: 0 là không, 1 là có"
+        },
+        "score": {
+         "type": "number",
+         "description": "score: trung bình theo xác suất, bậc thấp nhất là 0"
+        },
+        "probabilities": {
+         "type": "object",
+         "additionalProperties": {
+          "type": "number"
+         }
+        },
+        "confidence": {
+         "type": "number"
+        },
+        "legend": {
+         "type": "object"
+        },
+        "error": {
+         "type": "string",
+         "description": "Hiếm gặp: câu này không trả lời được"
+        }
+       }
+      }
+     },
+     "usage": {
+      "type": "object",
+      "properties": {
+       "input_tokens": {
+        "type": "integer"
+       },
+       "output_tokens": {
+        "type": "integer"
+       }
+      }
+     }
+    },
+    "required": [
+     "model",
+     "answers"
+    ]
+   }
+  }
+ }
+}

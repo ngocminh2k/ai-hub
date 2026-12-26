@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>AI Hub</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/ui/app.css">
+<link rel="stylesheet" href="/ui/try.css">
+<script type="module" src="/ui/app.js"></script>
+</head>
+<body>
+<header>
+  <div class="bar">
+    <h1>AI Hub</h1>
+    <nav class="row" aria-label="Liên kết">
+      <a href="/docs">Tài liệu API</a>
+      <span><a href="http://localhost:18610/admin" target="_blank" rel="noopener">Muse và Flow</a>
+        <small class="muted">chỉ mở trên máy chủ __HUB_MACHINE__</small></span>
+      <button type="button" id="logout" class="btn" hidden>Đăng xuất</button>
+    </nav>
+  </div>
+  <div id="tabs" class="bar" role="tablist" aria-label="Mục" hidden>
+    <button type="button" role="tab" id="tab-tong-quan" aria-controls="tong-quan">Tổng quan</button>
+    <button type="button" role="tab" id="tab-model" aria-controls="model">Model</button>
+    <button type="button" role="tab" id="tab-dung-thu" aria-controls="dung-thu">Dùng thử</button>
+  </div>
+</header>
+<main>
+  <noscript>
+    <p class="notice">Trang quản lý cần bật JavaScript. Tài liệu vẫn đọc được:</p>
+    <ul>
+      <li><a href="/docs">/docs</a></li>
+      <li><a href="/llms.txt">/llms.txt</a></li>
+      <li><a href="/openapi.json">/openapi.json</a></li>
+    </ul>
+  </noscript>
+
+  <form id="login" class="card" hidden>
+    <h2>Đăng nhập</h2>
+    <p class="field">
+      <label for="key">Key của hub</label>
+      <input id="key" type="password" autocomplete="off" required spellcheck="false">
+    </p>
+    <p><label><input id="remember" type="checkbox"> Nhớ trên máy này</label></p>
+    <p class="muted">Lấy key trên máy chủ __HUB_MACHINE__, trong file
+      <code class="mono">%USERPROFILE%\.nats-lan\router-key.txt</code>.</p>
+    <p id="login-message" class="error" role="alert"></p>
+    <button type="submit" id="login-button" class="btn btn-primary">Đăng nhập</button>
+  </form>
+
+  <div id="app" hidden>
+    <div class="row status">
+      <button type="button" id="recheck" class="btn">Kiểm tra lại</button>
+      <span id="checked" class="muted" aria-live="polite"></span>
+    </div>
+    <p id="problem" class="error" role="alert"></p>
+
+    <section id="tong-quan" role="tabpanel" aria-labelledby="tab-tong-quan">
+      <h2>Cần chú ý</h2>
+      <div id="attention" aria-live="polite"></div>
+      <h2>Máy</h2>
+      <div id="machines"></div>
+      <h2>Thêm máy</h2>
+      <div class="card">
+        <p>Chạy lệnh này trong PowerShell <strong>trên máy chủ __HUB_MACHINE__</strong>, rồi làm theo hướng dẫn hiện ra.</p>
+        <pre class="mono"><code id="invite">powershell -NoProfile -ExecutionPolicy Bypass -File "__HUB_DIR__\invite.ps1"</code></pre>
+        <div class="row">
+          <button type="button" id="copy" class="btn">Chép lệnh</button>
+          <span id="copied" class="muted" aria-live="polite"></span>
+        </div>
+      </div>
+    </section>
+
+    <section id="model" role="tabpanel" aria-labelledby="tab-model" hidden>
+      <p class="field">
+        <label for="filter">Lọc theo tên model</label>
+        <input id="filter" type="search" autocomplete="off" spellcheck="false">
+      </p>
+      <div id="models"></div>
+    </section>
+
+    <section id="dung-thu" role="tabpanel" aria-labelledby="tab-dung-thu" hidden></section>
+  </div>
+</main>
+</body>
+</html>

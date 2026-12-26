@@ -1,0 +1,694 @@
+# API của AI Hub
+
+Một địa chỉ trong mạng LAN cho mọi loại AI: chat, ảnh, video, chép lời, phân tích nhạc và model D3.
+
+Kiểm lần cuối: 2026-12-25
+
+[TOC]
+
+## 1. Bắt đầu trong một phút
+
+Phần mềm của bạn đã có sẵn ô "Base URL" và "API key" kiểu OpenAI? Điền ba giá trị này là xong:
+
+| Ô | Giá trị |
+|---|---|
+| Base URL | `http://ai-hub.local:8131/v1` |
+| API key | Key của hub (mục 2) |
+| Model | Một `id` lấy từ `GET /v1/models`, ví dụ `cx/gpt-6-luna` |
+
+Phần mềm kiểu Anthropic thì Base URL là `http://ai-hub.local:8131`, không có `/v1`.
+
+**curl** (Git Bash, macOS, Linux)
+
+```bash
+KEY="key-của-hub"
+curl http://ai-hub.local:8131/v1/chat/completions \
+  -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" -d @- <<'EOF'
+{"model":"cx/gpt-6-luna","messages":[{"role":"system","content":"Trả lời ngắn."},{"role":"user","content":"Thủ đô của Pháp?"}]}
+EOF
+```
+
+**Python** (`pip install openai`)
+
+```python
+from openai import OpenAI
+
+hub = OpenAI(base_url="http://ai-hub.local:8131/v1", api_key="key-của-hub")
+r = hub.chat.completions.create(
+    model="cx/gpt-6-luna",
+    messages=[{"role": "system", "content": "Trả lời ngắn."},
+              {"role": "user", "content": "Thủ đô của Pháp?"}],
+)
+print(r.choices[0].message.content)
+```
+
+**JavaScript** (Node 18 trở lên, không cần thư viện)
+
+```js
+const r = await fetch("http://ai-hub.local:8131/v1/chat/completions", {
+  method: "POST",
+  headers: { Authorization: "Bearer key-của-hub", "Content-Type": "application/json" },
+  body: JSON.stringify({
+    model: "cx/gpt-6-luna",
+    messages: [{ role: "system", content: "Trả lời ngắn." }, { role: "user", content: "Thủ đô của Pháp?" }],
+  }),
+});
+if (!r.ok) throw new Error(`${r.status} ${await r.text()}`);
+console.log((await r.json()).choices[0].message.content);
+```
+
+**PowerShell**
+
+```powershell
+$KEY = "key-của-hub"
+$body = @{ model = "cx/gpt-6-luna"; messages = @(
+    @{ role = "system"; content = "Trả lời ngắn." }, @{ role = "user"; content = "Thủ đô của Pháp?" }) } | ConvertTo-Json -Depth 5
+$r = Invoke-RestMethod http://ai-hub.local:8131/v1/chat/completions -Method Post -Headers @{ Authorization = "Bearer $KEY" } `
+    -ContentType "application/json" -Body ([Text.Encoding]::UTF8.GetBytes($body))
+$r.choices[0].message.content
+```
+
+Các ví dụ `curl` bên dưới viết cho Git Bash, macOS và Linux. Chúng đưa JSON vào bằng `-d @- <<'EOF'`, vì trên Windows `curl` làm hỏng chữ có dấu viết thẳng trên dòng lệnh (`ề` thành `?`), nhiều khi không báo lỗi.
+
+## 2. Địa chỉ và key
+
+**Địa chỉ.** Cổng 8131, HTTP thường, chỉ trong mạng LAN.
+
+| Phần mềm chạy ở đâu | Dùng |
+|---|---|
+| Máy khác trong LAN | `http://ai-hub.local:8131` |
+| Máy không tìm được tên `ai-hub.local` (điện thoại, một số máy ảo) | IP của máy chủ. Lấy IP bằng `ping ai-hub.local` trên một máy tìm được tên |
+| Trong Docker trên chính máy chủ | `http://host.docker.internal:8131` |
+| Trên chính máy chủ | `http://127.0.0.1:8131` (dùng chữ `localhost` thì mỗi lần gọi chậm thêm khoảng 2 giây) |
+
+**Key.** Gửi bằng một trong hai header:
+
+- `Authorization: Bearer <key>` (viết đúng chữ `Bearer`, một dấu cách)
+- `x-api-key: <key>`
+
+Lấy key ở đâu: chủ hub mở file `.nats-lan\router-key.txt` trong thư mục người dùng trên máy chủ. Máy tham gia bằng dòng lệnh có `-GiveApiKey` thì có sẵn file đó ở cùng chỗ:
+
+```powershell
+$KEY = (Get-Content "$env:USERPROFILE\.nats-lan\router-key.txt").Trim()
+```
+
+Không cần key: `/health`, `/v1/systemone`, link ảnh và video `/v1/media/...`, các trang tài liệu này, và trang quản lý ở `/`.
+
+**Trang quản lý.** Mở `http://ai-hub.local:8131/` bằng trình duyệt để xem máy, model và dùng thử. Tài liệu API này ở `/docs` (trước đây cũng ở `/`).
+
+**Giữ key ở phía máy chủ của ứng dụng.** Đường truyền không mã hoá, và JavaScript trong trang web không gọi thẳng hub được (hub không trả header CORS).
+
+## 3. Chọn đường gọi
+
+| Bạn muốn | Gọi | `kind` của model | Mục |
+|---|---|---|---|
+| Chat, hỏi về ảnh, gọi hàm | `POST /v1/chat/completions` | `chat` | 4 |
+| Chat, cần JSON đúng schema | `POST /v1/responses` | `chat` | 4.4 |
+| Chat từ phần mềm viết cho Claude | `POST /v1/messages` | `chat` | 4 |
+| Tạo ảnh, chờ tới khi xong | `POST /v1/images/generations` | `image` | 5 |
+| Tạo ảnh, hỏi kết quả sau | `POST /v1/images/tasks` | `image` | 5.1 |
+| Sửa ảnh | `POST /v1/images/edits` | `image` | 5.2 |
+| Tạo video | `POST /v1/videos` | `video` | 6 |
+| Chép lời từ âm thanh | `POST /v1/audio/transcriptions` | `stt` | 7 |
+| Chấm điểm, gắn nhãn, mô tả nhạc | `POST /v1/files` rồi `POST /v1/jobs` | `local` | 8 |
+| Hỏi model D3 | `POST /v1/systemone` | `decision` | 9 |
+| Xem hub còn sống không | `GET /health` | | 3.2 |
+
+Chưa biết chọn model nào thì bắt đầu bằng: chat `cx/gpt-6-luna`, ảnh `muse-image`, video `muse-video`, chép lời `cx/transcribe`.
+
+### 3.1 Danh sách model
+
+```bash
+curl -H "Authorization: Bearer $KEY" http://ai-hub.local:8131/v1/models
+```
+
+```json
+{"object":"list","data":[
+  {"id":"cx/gpt-6-luna","object":"model","kind":"chat","status":"ready","endpoint":"/v1/chat/completions"},
+  {"id":"muse-image","object":"model","kind":"image","status":"ready","endpoint":"/v1/images/generations"},
+  {"id":"audiobox","object":"model","kind":"local","status":"loadable","endpoint":"/v1/jobs",
+   "machines":[{"machine":"WORKER-PC","state":"loadable","vram_total_mb":16380,"vram_free_mb":4100,"device":null}]},
+  {"id":"muse-spark","object":"model","kind":"chat","status":"offline","endpoint":"/v1/chat/completions","reason":"proxy_failed"}],
+ "sources":{"9router":"ready","muse-studio":"ready","hub":"ready"}}
+```
+
+- `id`: gửi lại **đúng từng ký tự**, gồm cả tiền tố như `cx/`. Danh sách thay đổi theo tài khoản, nên hỏi lại thay vì viết cứng.
+- `endpoint`: đường gọi của model đó.
+- `status`: `ready` gọi được ngay; `busy` đang bận, job sẽ xếp hàng; `loadable` đã cài, lần gọi đầu chậm vì phải nạp; `offline` không dùng được. Với model `cx/`, `oc/`, `mmf/`, `ready` chỉ có nghĩa là có trong danh sách.
+- `machines`: với model chạy trong LAN, máy nào đang phục vụ, VRAM còn trống, và `device` là `cuda` hay `cpu` (trống khi model chưa nạp hoặc không báo).
+- `reason`: chỉ có khi `offline`, ở model và ở từng máy trong `machines`. Là một mã ngắn, gặp mã lạ thì coi như không rõ lý do:
+
+| `reason` | Nghĩa là |
+|---|---|
+| `proxy_failed` | Tài khoản Muse bị tắt vì proxy không qua được kiểm tra |
+| `no_account` | Không có tài khoản Muse nào đang bật |
+| `no_profile` | Chưa chọn tài khoản Flow |
+| `bridge_down` | Không hỏi được danh sách tài khoản Flow: cầu nối Flow trên máy chủ không trả lời |
+| `no_heartbeat` | Máy có model đã ngừng báo về hub |
+| `stopped` | Máy vẫn báo về hub nhưng model không chạy |
+
+- `sources`: nguồn nào `offline` thì model của nguồn đó không có trong `data`.
+- Lần đầu sau 5 phút không ai hỏi có thể mất tới 25 giây; bình thường khoảng 1 giây.
+
+### 3.2 Hub còn sống không
+
+`GET /health` không cần key, trả lời trong vài chục mili giây:
+
+```json
+{"gateway":"ok","registry":[{"machine":"WORKER-PC","capability":"d3","state":"ready","age":5.2,
+  "vram_total_mb":16380,"vram_free_mb":4100,"device":"cuda"}]}
+```
+
+`registry` là các model chạy trong LAN; `age` là số giây từ lần báo gần nhất, quá 30 là máy đã im. `vram_total_mb`, `vram_free_mb`, `device` là `null` khi máy không báo. Hub hỏng thì mã là 503.
+
+## 4. Chat
+
+Model `kind: chat`. Ba dạng gọi, chọn dạng mà phần mềm của bạn đã có sẵn:
+
+| Đường gọi | Dạng | Dùng khi |
+|---|---|---|
+| `POST /v1/chat/completions` | OpenAI Chat Completions | Hầu hết phần mềm, gọi hàm (tool), ảnh đầu vào |
+| `POST /v1/responses` | OpenAI Responses | Cần JSON đúng theo schema từ model `cx/*` |
+| `POST /v1/messages` | Anthropic Messages | Phần mềm viết cho Claude |
+
+**Chọn model**
+
+| Tiền tố | Nguồn | Ghi chú |
+|---|---|---|
+| `cx/` | Tài khoản ChatGPT của chủ hub | Hiểu ảnh, gọi hàm. Dùng chung hạn mức với chủ hub (đầy lại mỗi 5 giờ và mỗi tuần) |
+| `cx/...[1m]` | Như trên | Cùng model, nhận đầu vào dài hơn (872.000 token với `gpt-6-*` và `gpt-5.6-*`) |
+| `oc/` | Miễn phí | Danh sách hay thay đổi, hỏi `GET /v1/models` trước khi dùng |
+| `mmf/` | Nguồn khác trong 9router | Chưa thử với tài liệu này |
+| `free` | Miễn phí | Tự chuyển model khi một model lỗi; trường `model` trong phản hồi cho biết model nào đã trả lời |
+| `muse-` | Meta AI | Xem mục 4.5 |
+
+### 4.1 Câu hỏi đơn giản
+
+```bash
+curl http://ai-hub.local:8131/v1/chat/completions \
+  -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -H "X-9Router-Token-Saver: off" -d @- <<'EOF'
+{"model":"cx/gpt-6-luna","messages":[{"role":"system","content":"Trả lời một từ."},{"role":"user","content":"Thủ đô của Pháp?"}]}
+EOF
+```
+
+```json
+{"id":"resp_00d7...","object":"chat.completion","created":1798173828,"model":"gpt-6-luna",
+ "choices":[{"index":0,"message":{"role":"assistant","content":"paris"},"finish_reason":"stop"}],
+ "usage":{"prompt_tokens":24,"completion_tokens":6,"total_tokens":30}}
+```
+
+**Nên luôn gửi `X-9Router-Token-Saver: off`.** Không có header này, dịch vụ phía sau tự chèn một đoạn hướng dẫn viết code vào mọi câu chat (thêm khoảng 360 token) và câu trả lời bị ảnh hưởng.
+
+Trường của yêu cầu:
+
+| Trường | Bắt buộc | Ghi chú |
+|---|---|---|
+| `model` | có | Đúng `id` trong `GET /v1/models`, gồm cả tiền tố |
+| `messages` | có | `role`: `system`, `user`, `assistant`, `tool`. `content` là chuỗi, hoặc mảng phần `text` và `image_url` |
+| `stream` | không | `true` để nhận từng phần (SSE) |
+| `tools`, `tool_choice` | không | Dạng hàm của OpenAI. Chạy đủ vòng với `cx/*` |
+| `reasoning_effort` | không | `low`, `medium`, `high`...; mức nào dùng được tuỳ model |
+| `max_tokens` | không | `cx/*` **bỏ qua** trường này; muốn ngắn thì nói trong câu lệnh. `oc/*` có theo, và phần suy nghĩ cũng tính vào đó |
+| `response_format` | không | `cx/*` **bỏ qua** trường này; cần JSON chắc chắn thì dùng mục 4.4 |
+
+Luôn gửi một tin nhắn `system`. Thiếu nó, `cx/*` tốn thêm khoảng 2.500 token mỗi câu. Dịch vụ phía sau **không báo lỗi khi thiếu `messages`** hoặc viết sai tên trường này: nó vẫn trả 200 với một câu vô nghĩa, nên hãy tự kiểm trước khi gửi.
+
+### 4.2 Nhận từng phần (stream)
+
+Thêm `"stream": true`. Mỗi sự kiện là một dòng `data: {...}`; chữ mới nằm ở `choices[0].delta.content`.
+
+- Dừng khi thấy `finish_reason` khác rỗng **hoặc** khi kết nối đóng. Đừng chỉ chờ `data: [DONE]`: `cx/*` không gửi dòng đó.
+- Kiểm `choices` có phần tử trước khi đọc `choices[0]`: `oc/*` gửi sự kiện cuối với `choices` rỗng.
+- Số token trong stream của `cx/*` cao hơn thực tế khoảng 2.000.
+
+### 4.3 Hỏi về một ảnh, gọi hàm
+
+Ảnh gửi bằng data URL:
+
+```json
+{"model":"cx/gpt-6-luna","messages":[{"role":"user","content":[
+  {"type":"text","text":"Trong ảnh có gì?"},
+  {"type":"image_url","image_url":{"url":"data:image/png;base64,iVBORw0..."}}]}]}
+```
+
+Gọi hàm: gửi `tools`; model trả `finish_reason: "tool_calls"` và `message.tool_calls[]` (`arguments` là chuỗi JSON). Chạy hàm, rồi gọi lại với tin nhắn `{"role":"tool","tool_call_id":"...","content":"..."}`.
+
+### 4.4 Nhận JSON đúng schema
+
+Với `cx/*`, dùng `POST /v1/responses` và `text.format`:
+
+```json
+{"model":"cx/gpt-6-luna",
+ "input":"Ảnh có hình tròn đỏ. Cho biết hình và màu.",
+ "text":{"format":{"type":"json_schema","name":"hinh","strict":true,
+   "schema":{"type":"object","properties":{"shape":{"type":"string"},"color":{"type":"string"}},
+             "required":["shape","color"],"additionalProperties":false}}}}
+```
+
+Câu trả lời nằm ở `output[]` có `type: "message"`, trong `content[0].text`: `{"shape":"hình tròn","color":"đỏ"}`. Ở đường gọi này, lời nhắc hệ thống đặt trong trường `instructions`; cũng nên gửi `X-9Router-Token-Saver: off` như mục 4.1.
+
+### 4.5 Chat với Muse Spark
+
+Model `muse-spark` (Meta AI) dùng được ở cả ba đường gọi trên: hiểu ảnh, đọc PDF và văn bản, trả JSON theo schema.
+
+- `response_format` có tác dụng: máy chủ kiểm JSON, sai thì nhờ Muse sửa tối đa 2 lần, vẫn sai thì trả 502.
+- Muốn gọi hàm phải gửi thêm header `X-Muse2api-Tool-Protocol: 1`. Không có header này thì `tools` bị bỏ qua. `/v1/responses` không gọi hàm.
+- `usage` luôn bằng 0; `max_tokens` và `temperature` không có tác dụng.
+- Muốn nối tiếp một cuộc trò chuyện nhanh hơn: gửi `X-Session-Id` riêng cho từng cuộc (nhớ 10 phút). Vẫn phải gửi đủ lịch sử tin nhắn.
+- Thời gian: 2 đến 50 giây. Tài khoản Muse đang tạo video thì không chat được; hết chỗ thì trả 502 `All accounts are busy, wait timed out`.
+
+## 5. Tạo ảnh
+
+`POST /v1/images/generations`, chờ tới khi có ảnh.
+
+| Model | Nguồn | Trả về | Ghi chú |
+|---|---|---|---|
+| `muse-image` | Meta AI | link | Nhận ảnh mẫu. Bận thì xếp hàng |
+| `flow-image` | Google Flow | link | Nhận ảnh mẫu. Mỗi lúc một việc, bận thì trả 429 ngay |
+| `cx/gpt-image-2` và các model `cx/...image...` | ChatGPT của chủ hub | base64 | JSON to (khoảng 8 MB cho một ảnh) |
+
+```bash
+curl http://ai-hub.local:8131/v1/images/generations \
+  -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" -d @- <<'EOF'
+{"model":"muse-image","prompt":"thuyền giấy đỏ trên mặt hồ, tranh màu nước","aspect_ratio":"16:9"}
+EOF
+```
+
+```json
+{"created":1798162609,"data":[{"revised_prompt":"thuyền giấy đỏ trên mặt hồ, tranh màu nước",
+ "url":"http://ai-hub.local:8131/v1/media/4cc7920ae4a5464395a5affc14c352e7.webp",
+ "size":"auto","kind":"image","bytes":1102902}]}
+```
+
+Mở `data[0].url` là có ảnh (không cần key). Với `cx/*`, ảnh nằm trong `data[0].b64_json`.
+
+| Trường | Model | Ghi chú |
+|---|---|---|
+| `model` | tất cả | Bắt buộc |
+| `prompt` | tất cả | Bắt buộc. Với Flow, hub nhận tối đa 15.000 ký tự |
+| `async` | `muse-*` | `true`: nhận ngay một tác vụ (mã 202) như mục 5.1 |
+| `aspect_ratio` | `muse-*`, `flow-*` | `16:9`, `9:16`, `1:1`, `4:3`, `3:4`. Muse coi là gợi ý; Flow mặc định `16:9` |
+| `response_format` | `muse-*`, `flow-*` | `url` (mặc định) hoặc `b64_json` |
+| `images` | `muse-*`, `flow-*` | File mẫu: data URL, link **công khai** hoặc base64. Tối đa 10 file, 40 MB mỗi file, 100 MB tổng. Muse nhận ảnh, video, âm thanh, PDF, và gọi tên trong `prompt` bằng `@Image1`, `@Image2`. Flow chỉ nhận ảnh |
+| `profile` | `flow-*` | `auto` (mặc định) hoặc tên tài khoản Flow |
+| `timeout` | `muse-*`, `flow-*` | 10 tới 600 giây, mặc định 240 |
+
+- `n` không có tác dụng: mỗi yêu cầu một ảnh.
+- Dùng `images` (danh sách) cho ảnh mẫu. Gửi danh sách trong trường `image` thì bị bỏ qua mà không báo lỗi.
+- Tài khoản Flow có số lượt ảnh giới hạn mỗi ngày. Hết lượt thì `auto` chuyển sang tài khoản đã chọn kế tiếp; hết cả thì trả 402 kèm lời của Flow, gồm cả lúc có lượt lại.
+- Link của chính hub không dùng làm ảnh mẫu được. Tải ảnh về rồi gửi lại bằng data URL.
+- Có ảnh mẫu thì Muse được yêu cầu xoá hết chữ và logo trong kết quả.
+
+### 5.1 Tạo ảnh không phải chờ (chỉ Muse)
+
+Nên dùng cách này khi Muse có thể đang bận: không bị quá hạn, và gửi lại không tạo ảnh thứ hai.
+
+```bash
+curl http://ai-hub.local:8131/v1/images/tasks \
+  -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -H "Idempotency-Key: don-hang-1234" -d @- <<'EOF'
+{"model":"muse-image","prompt":"thuyền giấy đỏ"}
+EOF
+```
+
+```json
+{"id":"task_0f3c9a7b2d4e6f8a1b3c","task_id":"task_0f3c9a7b2d4e6f8a1b3c","object":"image.task","status":"queued","progress":0,"created_at":1798162500}
+```
+
+Hỏi lại mỗi 3 tới 5 giây: `GET /v1/images/tasks/{id}`. `status` là `queued`, `processing`, `completed` hoặc `failed`. Xong thì có `url` và `data[0].url`; hỏng thì có `error`. Tải thẳng file: `GET /v1/images/tasks/{id}/content`.
+
+`Idempotency-Key` (tuỳ chọn, tối đa 256 ký tự): gửi lại cùng key và cùng nội dung thì nhận lại đúng tác vụ cũ, kể cả khi nó đã hỏng. Muốn thử lại phải đổi key.
+
+### 5.2 Sửa ảnh (Muse và Flow)
+
+`POST /v1/images/edits`, gửi form hoặc JSON:
+
+```bash
+curl http://ai-hub.local:8131/v1/images/edits -H "Authorization: Bearer $KEY" \
+  -F model=muse-image -F image=@coc.png -F image=@ban.jpg -F "prompt=<-" <<'EOF'
+Đặt cái cốc ở @Image1 lên bàn ở @Image2
+EOF
+```
+
+Gửi form thì lặp lại trường `image` cho từng file. Gửi JSON thì dùng danh sách `images` (bắt buộc, cùng dạng với mục 5). Phản hồi giống mục 5. Thêm `-F async=true` để nhận tác vụ như mục 5.1 (chỉ Muse).
+
+Với Google Flow, đổi thành `-F model=flow-image` và tả ảnh bằng lời, ví dụ "đổi ảnh này sang ban đêm, giữ nguyên chiếc ô".
+
+## 6. Tạo video
+
+`POST /v1/videos` luôn trả lời ngay bằng một tác vụ; video mất vài phút.
+
+```bash
+curl http://ai-hub.local:8131/v1/videos \
+  -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" -d @- <<'EOF'
+{"model":"flow-video","prompt":"thuyền giấy trôi trên hồ","duration":5,"aspect_ratio":"16:9","resolution":"720p"}
+EOF
+```
+
+```json
+{"id":"task_7b1e4c9d2a6f8035e1c4","task_id":"task_7b1e4c9d2a6f8035e1c4","object":"video.task","status":"queued","progress":10,"created_at":1798162500}
+```
+
+Hỏi lại mỗi 10 giây: `GET /v1/videos/{id}`. Khi `status` là `completed`, link nằm ở `url`. Tải thẳng file: `GET /v1/videos/{id}/content`.
+
+| Trường | `muse-video` | `flow-video` |
+|---|---|---|
+| `model` | Không gửi thì là `muse-video` | Phải ghi rõ `flow-video` |
+| `prompt` | Bắt buộc | Bắt buộc, hub nhận tối đa 15.000 ký tự |
+| `duration` (giây) | 4 tới 30, mặc định 6 | 3 tới 10, mặc định 5 |
+| `aspect_ratio` | `21:9`, `16:9`, `4:3`, `1:1`, `3:4`, `9:16` | `16:9`, `9:16` |
+| `resolution` | Chỉ là gợi ý | `360p` hoặc `720p` |
+| `images` | Ảnh đầu tiên là khung hình đầu; cùng luật với mục 5 | Ảnh mẫu, nói cách dùng trong `prompt` (ví dụ "dùng ảnh này làm khung hình đầu") |
+| `videos` + `video_mode` | `edit` sửa video, `extend` nối dài | Như bên trái, cần đúng một video. Với `extend`, `duration` là số giây nối thêm |
+| `profile` | Bỏ qua | `auto` hoặc tên tài khoản Flow |
+| `timeout` | 10 tới 600, mặc định 600 | Như bên trái |
+
+- **`flow-video` tiêu credit Google Flow của chủ hub.** Gửi lại yêu cầu là tạo video thứ hai và mất credit lần nữa.
+- Đã chạy thật ngày 2026-12-25: video 3 giây 360p từ ảnh tốn 3 credit, khoảng 1 phút; sửa video 3 giây tốn 12, nối dài thêm 3 giây tốn 9, mỗi việc khoảng 2 phút. Giá do Google đặt và có thể đổi.
+- `edit` và `extend` trên Flow trả video 720p dù gửi `resolution` là `360p`. Video của `extend` gồm cả đoạn gốc và đoạn nối thêm.
+- Video gửi cho Flow để sửa: Google giới hạn đoạn sửa 10 giây (15 giây với gói AI Plus, Pro, Ultra), và video dài hơn 30 giây phải cắt trước.
+- Lỗi 503 nhắc tới "I agree": tài khoản Flow đó chưa đồng ý điều khoản tải file của Google. Chủ hub mở Flow bằng tài khoản đó, thêm một ảnh rồi một video bất kỳ, bảng hỏi hiện ra thì bấm "I agree, do not show again". Mỗi tài khoản làm một lần.
+- Flow chỉ làm một việc mỗi lúc và không xếp hàng: nếu đang bận, tác vụ chuyển sang `failed` với `a Flow generation is already running`. Chờ rồi gửi lại.
+- Không có cách huỷ tác vụ.
+
+### 6.1 Link ảnh và video
+
+- Link có dạng `http://ai-hub.local:8131/v1/media/{name}`, dùng đúng địa chỉ mà phần mềm của bạn đã gọi. Ai trong mạng có link đều mở được, không cần key.
+- File bị xoá sau 3 ngày. Muốn giữ thì tải về.
+- Hỗ trợ `Range` để tua video.
+
+## 7. Chép lời từ âm thanh
+
+`POST /v1/audio/transcriptions`, dạng OpenAI Whisper, gửi file bằng form. Model: `cx/transcribe`.
+
+```bash
+curl http://ai-hub.local:8131/v1/audio/transcriptions \
+  -H "Authorization: Bearer $KEY" -F "file=@giong-noi.wav" -F "model=cx/transcribe"
+```
+
+```json
+{"text":"The quick brown fox jumps over the lazy dog. The meeting starts at nine thirty."}
+```
+
+- Trả về toàn bộ lời trong `text`, không có mốc thời gian. `response_format` chỉ nhận `json` hoặc `text`; `verbose_json`, `srt`, `vtt` bị trả 400.
+- File 6 giây mất khoảng 1 giây.
+
+`POST /v1/audio/speech` (đọc chữ thành tiếng) và `POST /v1/embeddings` có trong router nhưng **chưa có model nào**, gọi sẽ nhận 400. Khi có, model sẽ xuất hiện trong `GET /v1/models` với `kind` là `tts` hoặc `embedding`.
+
+## 8. Phân tích nhạc
+
+Năm model chạy trên máy trong LAN, gọi theo ba bước: gửi file, tạo job, hỏi kết quả.
+
+```bash
+# 1. Gửi file, nhận id (dùng được 24 giờ, cho bao nhiêu job cũng được)
+curl -H "Authorization: Bearer $KEY" -H "Expect:" \
+  --data-binary @bai-hat.mp3 "http://ai-hub.local:8131/v1/files?name=bai-hat.mp3"
+# {"id": "1eb04d975871139a626b808d.mp3"}
+
+# 2. Tạo job
+curl http://ai-hub.local:8131/v1/jobs -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{"model":"muq-eval","file":"1eb04d975871139a626b808d.mp3"}'
+# {"id": "db355835744b4828acc26d4fa7ac908f", "status": "queued"}
+
+# 3. Hỏi lại mỗi 2 tới 5 giây cho tới khi status là completed hoặc failed
+curl -H "Authorization: Bearer $KEY" http://ai-hub.local:8131/v1/jobs/db355835744b4828acc26d4fa7ac908f
+```
+
+```json
+{"id":"db355835744b4828acc26d4fa7ac908f","status":"completed",
+ "result":{"scores":{"MI":3.814,"TA":3.1498,"chunks":2,"per_chunk":{"MI":[3.7082,3.9198],"TA":[2.9334,3.3661]}},"seconds":1.128},
+ "machine":"WORKER-PC","seconds":67.313}
+```
+
+Cả ba bước trong Python (`pip install requests`):
+
+```python
+import os, time, requests
+
+HUB, KEY = "http://ai-hub.local:8131", "key-của-hub"
+H = {"Authorization": f"Bearer {KEY}"}
+
+def analyze(model, path, wait=1800, **settings):
+    with open(path, "rb") as f:
+        r = requests.post(f"{HUB}/v1/files", params={"name": os.path.basename(path)}, data=f, headers=H)
+    r.raise_for_status()
+    r = requests.post(f"{HUB}/v1/jobs", json={"model": model, "file": r.json()["id"], "input": settings}, headers=H)
+    r.raise_for_status()
+    job, end = r.json()["id"], time.time() + wait
+    while time.time() < end:
+        r = requests.get(f"{HUB}/v1/jobs/{job}", headers=H)
+        r.raise_for_status()
+        out = r.json()
+        if out["status"] == "completed":
+            return out["result"]
+        if out["status"] == "failed":
+            raise RuntimeError(out["error"])
+        time.sleep(3)
+    raise TimeoutError(job)
+
+print(analyze("clap-mood", "bai-hat.mp3", labels=["piano ballad", "synth pop", "heavy metal"]))
+```
+
+**Gửi file: `POST /v1/files?name=<tên file>`**
+
+- Thân yêu cầu là chính nội dung file, **không phải form**. Gửi bằng `curl -F` vẫn nhận 201, nhưng job sẽ hỏng.
+- Trong `name` chỉ phần đuôi được dùng: `.wav .mp3 .flac .ogg .oga .opus .m4a .aac .aif .aiff .wma .mp4 .mov .mkv .webm`.
+- Tối đa 200 MB. File bị xoá sau 24 giờ.
+- WAV, MP3 và FLAC dùng được với cả năm model. M4A và file video chỉ dùng được với `clap-mood`, `muq-eval`, `moss-music`.
+
+**Tạo job: `POST /v1/jobs`**
+
+| Trường | Bắt buộc | Ghi chú |
+|---|---|---|
+| `model` | có | `audiobox`, `clap-mood`, `muq-eval`, `moss-music`, `music2emotion` |
+| `file` | có, trừ khi gửi `input.audio_b64` | `id` từ bước gửi file |
+| `input` | không | Tuỳ chọn của từng model. Tên trường viết sai bị bỏ qua mà không báo lỗi |
+| `input.audio_b64` | không | Thay cho `file` khi âm thanh nhỏ (dưới khoảng 9 MB): nội dung file dạng base64 |
+
+**Hỏi kết quả: `GET /v1/jobs/{id}`**
+
+- `queued` nghĩa là đang chờ **hoặc** đang chạy. Kết quả được giữ 24 giờ.
+- Job hỏng vẫn trả HTTP 200, với `status` là `failed` và lý do trong `error`. Luôn đọc `status`.
+- `seconds` ở ngoài gồm cả lúc nạp model, không gồm lúc xếp hàng. `result.seconds` chỉ là lúc model làm việc.
+- Mỗi model làm một job mỗi lúc. Không huỷ được job. Gửi lại là tạo job mới, nên đừng gửi lại khi job cũ còn `queued`.
+
+**Chọn model**
+
+| Model | Trả lời câu hỏi | Nghe phần nào | Bài 3 phút, model đã nạp | Lần đầu (phải nạp) |
+|---|---|---|---|---|
+| `audiobox` | Âm thanh thu và phối tốt tới đâu? | Cả bài | 2 giây | 10 giây tới 1 phút |
+| `clap-mood` | Trong các nhãn tôi đưa, nhãn nào hợp nhất? | 120 giây đầu | 1 giây | 10 giây tới 1,5 phút |
+| `muq-eval` | Người nghe chuyên môn sẽ chấm mấy điểm? | 120 giây đầu | 3 giây | 10 giây tới 4 phút |
+| `moss-music` | Hãy mô tả bài này (thể loại, nhịp, nhạc cụ, cấu trúc) | Cả bài, đã thử tới 8 phút | 30 giây tới 1 phút | 1 tới 6 phút |
+| `music2emotion` | Bài này vui hay buồn, mạnh hay êm? | Cả bài | 3 giây | 20 giây tới 2 phút |
+
+Điểm số dùng để **so các bài với nhau**, không phải điểm tuyệt đối. `muq-eval` và `music2emotion` dùng thành phần có giấy phép phi thương mại (CC BY-NC 4.0). `audiobox` yêu cầu ghi nguồn (CC BY 4.0).
+
+### 8.1 `audiobox`: chất lượng âm thanh
+
+Không có tuỳ chọn. `result.scores` có bốn số, thang khoảng 1 tới 10:
+
+```json
+{"scores":{"content_enjoyment":7.23,"content_usefulness":8.11,"production_complexity":4.5,"production_quality":8.33},"seconds":0.4}
+```
+
+`production_quality` là chất lượng kỹ thuật, `content_enjoyment` là độ dễ nghe, `content_usefulness` là mức dùng được làm chất liệu. `production_complexity` cao nghĩa là **nhiều lớp âm thanh**, không phải hay hơn.
+
+### 8.2 `clap-mood`: chọn nhãn hợp nhất
+
+| Tuỳ chọn trong `input` | Mặc định |
+|---|---|
+| `labels`: danh sách nhãn, nên viết tiếng Anh | 24 từ chỉ tâm trạng (calm, sad, happy, energetic...) |
+| `template`: câu chứa `{label}` | `a {label} piece of music` |
+
+```json
+{"tags":[{"label":"synth pop","score":0.8161},{"label":"piano ballad","score":0.1696},{"label":"heavy metal","score":0.0143}],"top":"synth pop","chunks":2,"seconds_audio":16.0}
+```
+
+Điểm của các nhãn cộng lại bằng 1, nên luôn có một nhãn thắng dù không nhãn nào hợp. Chỉ so hai bài khi dùng cùng `labels` và `template`. `labels` phải là danh sách; gửi một chuỗi thì nó bị tách thành từng chữ cái.
+
+### 8.3 `muq-eval`: điểm tổng thể
+
+Không có tuỳ chọn. Dùng `result.scores.MI`: ấn tượng chung, thang 1 tới 5. `per_chunk.MI` là điểm từng đoạn 10 giây. Bỏ qua `TA`. Model được huấn luyện cho nhạc do AI tạo.
+
+### 8.4 `moss-music`: hỏi bằng lời
+
+| Tuỳ chọn trong `input` | Ghi chú |
+|---|---|
+| `prompt` | **Bắt buộc.** Viết tiếng Anh; hỏi tiếng Việt thì câu trả lời lẫn tiếng Trung |
+| `max_new_tokens` | Mặc định 512. Hết mức thì câu trả lời bị cắt mà không báo |
+
+```json
+{"model":"moss-music","file":"1eb04d975871139a626b808d.mp3","input":{"prompt":"Describe this music: genre, mood, tempo in BPM, key and instruments.","max_new_tokens":1024}}
+```
+
+Câu trả lời nằm ở `result.text`. Mỗi lần hỏi cho câu trả lời khác nhau, và model có thể nói sai rất chắc chắn (nhịp, hợp âm). Đừng dùng số của nó như số đo.
+
+### 8.5 `music2emotion`: cảm xúc
+
+Không có tuỳ chọn.
+
+```json
+{"emotion":{"valence":7.89,"arousal":6.08,"predicted_moods":["energetic","fun","happy","upbeat"]},"seconds":21.665}
+```
+
+`valence`: 1 là buồn, 9 là vui. `arousal`: 1 là êm, 9 là mạnh. `predicted_moods` xếp theo bảng chữ cái, không theo mức độ, và có thể trống.
+
+Bài được cắt thành đoạn 30 giây và các đoạn tính ngang nhau, kể cả đoạn cuối rất ngắn. Nên cắt bài về đúng bội số của 30 giây. Bài chỉ dài hơn bội số đó vài mili giây thì job hỏng với lỗi `Kernel size can't be greater than actual input size`.
+
+## 9. Model D3
+
+`POST /v1/systemone`. D3 đọc một nội dung (chữ, JSON, ảnh, video) rồi trả lời các câu hỏi của bạn bằng **xác suất**, không viết chữ. Hợp để phân loại, lọc và chấm điểm. Không cần key, và dữ liệu không ra khỏi mạng LAN.
+
+```bash
+curl http://ai-hub.local:8131/v1/systemone -H "Content-Type: application/json" -d @- <<'EOF'
+{
+  "state": "Đơn hàng tới nơi bị vỡ. Khách còn hoá đơn và muốn đổi cái mới ngay hôm nay.",
+  "questions": {
+    "bo_phan": {"type": "choice", "instructions": "Bộ phận nào xử lý yêu cầu này?",
+                "criteria": {"doi_tra": "Đổi hàng, hoàn tiền, hàng hỏng", "ky_thuat": "Cài đặt và lỗi khi sử dụng", "khac": "Không thuộc các mục trên"}},
+    "con_hoa_don": {"type": "noul", "instructions": "Khách còn hoá đơn không?"},
+    "do_gap": {"type": "score", "instructions": "Yêu cầu này gấp tới mức nào?", "criteria": ["Không gấp", "Trong tuần", "Trong hôm nay"]}
+  }
+}
+EOF
+```
+
+```json
+{"model":"d3-mini","answers":{
+  "bo_phan":{"type":"choice","choice":"doi_tra","probabilities":{"doi_tra":0.8862,"ky_thuat":0.0005,"khac":0.1132},"confidence":0.6743},
+  "con_hoa_don":{"type":"noul","noul":0.9984},
+  "do_gap":{"type":"score","score":1.9867,"probabilities":{"0":0.0042,"1":0.0048,"2":0.9909},"confidence":0.9473,
+            "legend":{"0":"Không gấp","1":"Trong tuần","2":"Trong hôm nay"}}},
+ "usage":{"input_tokens":368,"output_tokens":0}}
+```
+
+**Ba kiểu câu hỏi**
+
+| `type` | `criteria` | Đọc kết quả |
+|---|---|---|
+| `choice`: chọn một | Bắt buộc. Object `{"tên": "mô tả"}`, tối đa 255 lựa chọn | `choice` là lựa chọn có xác suất cao nhất, `probabilities` là của tất cả |
+| `noul`: có hay không | Không cần. Muốn nói rõ hơn thì gửi `{"true": "...", "false": "..."}` | `noul`: 0 là chắc chắn không, 1 là chắc chắn có |
+| `score`: chấm theo bậc | Bắt buộc. Danh sách 2 tới 10 bậc, bậc thấp trước | `score` là trung bình theo xác suất, từ 0 tới số bậc trừ 1 |
+
+**Trường của yêu cầu**
+
+| Trường | Bắt buộc | Ghi chú |
+|---|---|---|
+| `questions` | có | Object `{"tên câu hỏi": {...}}`, không phải danh sách. Kết quả trả về theo đúng các tên đó |
+| `questions.*.instructions` | nên có | Câu hỏi. Viết sai tên trường này thì **không báo lỗi**, và câu trả lời vô nghĩa |
+| `state` | không | Nội dung cần đọc: chuỗi hoặc JSON bất kỳ |
+| `images` | không | Danh sách data URL PNG, JPEG, WebP. Mỗi ảnh tối đa 8 MB và 16 megapixel |
+| `videos` | không | Danh sách data URL `video/mp4`, `video/webm`, `video/quicktime` (.mov), `video/x-matroska` (.mkv). Mỗi video tối đa 32 MB và 5 phút |
+
+Trường `model` được nhận nhưng bị bỏ qua; trường khác ở ngoài cùng (như `temperature`) bị từ chối. Ví dụ có ảnh, bằng Python:
+
+```python
+import base64, requests
+
+def data_url(path, mime):
+    with open(path, "rb") as f:
+        return f"data:{mime};base64," + base64.b64encode(f.read()).decode()
+
+r = requests.post("http://ai-hub.local:8131/v1/systemone", timeout=300, json={
+    "images": [data_url("anh.png", "image/png")],
+    "questions": {"co_chu": {"type": "noul", "instructions": "Trong ảnh có chữ đọc được không?"}},
+})
+if not r.ok:
+    raise RuntimeError(f"{r.status_code} {r.text}")
+print(r.json()["answers"]["co_chu"]["noul"])
+```
+
+**Dùng cho đúng**
+
+- D3 buộc phải chọn một trong các lựa chọn bạn đưa. Thêm một lựa chọn "khác" khi có thể không cái nào đúng.
+- Để quyết định, so `noul` hoặc `probabilities` với một ngưỡng bạn đã thử trên dữ liệu của mình. `confidence` chỉ cho biết xác suất dồn vào một chỗ hay trải đều, không phải khả năng đúng.
+- Gửi đúng phần cần xét. Văn bản dài và nhiều phần thừa làm câu trả lời kém đi.
+- Ảnh lớn bị thu về khoảng nửa megapixel, nên hãy cắt phần cần xem. Video được đọc tối đa 32 khung hình cho cả đoạn, không nghe tiếng.
+- Cùng một yêu cầu luôn cho cùng kết quả, gửi lại an toàn.
+
+**Yêu cầu sai** nhận mã 422, và `error` nói rõ sai ở đâu. Một câu hỏi sai thì cả yêu cầu bị từ chối:
+
+```json
+{"error":"HTTPError: HTTP Error 422: {\"detail\":{\"invalid_questions\":{\"do_gap\":\"unsupported question type 'rate' (choice, noul or score)\"}}}"}
+```
+
+**Thời gian**
+
+- D3 tự tắt sau 10 phút không dùng để nhả VRAM. Yêu cầu kế tiếp tự bật lại và chờ từ 30 giây tới 2 phút. Sau đó mỗi yêu cầu mất khoảng 1 giây với chữ, 1,5 tới 5 giây với ảnh hoặc video.
+- Tối đa 3 yêu cầu cùng lúc cho cả mạng. Yêu cầu thứ tư nhận 429 ngay: chờ số giây trong `Retry-After` rồi gửi lại.
+- Ngắt kết nối không huỷ được yêu cầu, chỗ đó vẫn bị giữ tới khi D3 làm xong. Đặt thời gian chờ ít nhất 300 giây.
+
+**Chạy hàng loạt:** xếp hàng bằng `POST /v1/jobs` (cần key), rồi hỏi `GET /v1/jobs/{id}` như mục 8. Kết quả nằm trong `result`.
+
+```json
+{"model":"d3","action":"systemone","input":{"state":"Xin chào","questions":{"chao":{"type":"noul","instructions":"Đây có phải lời chào không?"}}}}
+```
+
+Cách này không nhận `file`: ảnh và video vẫn là data URL bên trong `input`, tổng cộng tối đa 12 MB.
+
+## 10. Lỗi và cách xử lý
+
+Hầu hết lỗi có dạng:
+
+```json
+{"error":{"message":"bad or missing router key: see GET /docs","type":"router_error","code":401}}
+```
+
+`type` là `router_error` nghĩa là hub tự trả lời. Giá trị khác là lỗi của dịch vụ phía sau, được chuyển nguyên văn. Riêng `/v1/systemone` và `/health` trả `{"error":"<chuỗi>"}`.
+
+| Mã | Thường là do | Việc nên làm |
+|---|---|---|
+| 400 | JSON hỏng, thiếu `model`, tuỳ chọn không hợp lệ, hoặc Flow từ chối nội dung | Sửa yêu cầu, đừng gửi lại y nguyên |
+| 401 | Thiếu key hoặc sai key | Kiểm lại key và chữ `Bearer` |
+| 402 | Tài khoản Google Flow hết credit | Chờ chủ hub nạp, hoặc đổi model |
+| 404 | Sai đường dẫn, sai phương thức, thừa dấu `/` ở cuối, tác vụ hoặc file đã hết hạn, hoặc tên model không có tiền tố | So với mục 3; lấy `id` từ `GET /v1/models` |
+| 409 | `Idempotency-Key` đã dùng cho một nội dung khác | Đổi key |
+| 411 | Gửi theo kiểu chunked, thiếu `Content-Length` | Đọc hết nội dung vào bộ nhớ rồi gửi, hoặc truyền file để thư viện tự biết kích thước |
+| 413 | Vượt giới hạn dung lượng (mục 11) | Gửi file nhỏ hơn, hoặc dùng `/v1/files` |
+| 422 | Trường thiếu hoặc sai kiểu; JSON gửi mà thiếu `Content-Type: application/json` | Đọc `message` |
+| 429 | Đang bận hoặc hàng chờ đầy | Chờ số giây trong `Retry-After` (không có thì 30 giây) rồi gửi lại |
+| 502 | Dịch vụ phía sau lỗi, hoặc Muse từ chối nội dung | Đọc `message`. Bị từ chối nội dung thì sửa câu lệnh; lỗi khác thì thử lại một, hai lần |
+| 503 | Dịch vụ, hub hoặc máy chạy model đang tắt. Cũng có thể do **viết sai tên model**: với `/v1/jobs`, và với `cx/*` (khi đó `message` có `model_not_found` và `Retry-After` dài khoảng 30 phút: đừng thử lại) | So tên với `GET /v1/models`; đúng rồi thì thử lại sau 10 tới 30 giây, tối đa vài lần |
+| 504 | Quá 900 giây không có trả lời | Đừng gửi lại ngay: việc cũ có thể vẫn đang chạy |
+| 507 | Kho file của hub đầy | Chờ; file tự xoá sau 24 giờ |
+
+Lỗi giữa chừng khi stream vẫn là HTTP 200: kết nối đóng mà chưa thấy `finish_reason` (hoặc sự kiện kết thúc) nghĩa là câu trả lời bị cắt.
+
+## 11. Giới hạn
+
+| Giới hạn | Giá trị |
+|---|---|
+| Thân yêu cầu chat, ảnh, video, chép lời, D3 | 150 MB |
+| Một file gửi lên `/v1/files` | 200 MB |
+| Tổng các file đang giữ | 10 GB |
+| Thân của `POST /v1/jobs` | 12 MB |
+| Job đang chờ cho mỗi model | 10 |
+| Lần gửi file cùng lúc | 4 |
+| Yêu cầu D3 cùng lúc | 3 |
+| Thời gian chờ một câu trả lời | 900 giây |
+| Giữ file gửi lên và kết quả job | 24 giờ |
+| Giữ ảnh và video đã tạo | 3 ngày |
+
+Thời gian chờ nên đặt trong phần mềm của bạn: chat 120 giây, tạo ảnh 600 giây, chép lời 300 giây, D3 300 giây (lần đầu phải khởi động model). Video và job nhạc trả lời ngay, nên chỉ cần 30 giây cho mỗi lần hỏi.
+
+Đặc điểm kỹ thuật:
+
+- HTTP/1.0, mỗi kết nối một yêu cầu, không HTTPS, không WebSocket, chỉ IPv4.
+- Phản hồi được chuyển tiếp không có `Content-Length`: đọc tới khi kết nối đóng.
+- Phần mềm im lặng quá 60 giây khi đang gửi hoặc đang nhận thì bị ngắt.
+- `curl` tự đợi thêm 1 giây trước khi gửi thân lớn hơn 1 MB. Thêm `-H "Expect:"` để không phải đợi.
+- Đường dẫn phân biệt chữ hoa, chữ thường.
+
+## 12. Dành cho trợ lý AI và công cụ sinh code
+
+- Bản văn bản của trang này: `GET /llms.txt` (hoặc `/docs.md`). Bản OpenAPI 3.1: `GET /openapi.json`. Cả ba không cần key.
+- Khi viết phần mềm gọi hub:
+    1. Đọc địa chỉ và key từ cấu hình hoặc biến môi trường. Không viết cứng, không ghi key ra log.
+    2. Lấy `id` và `endpoint` từ `GET /v1/models`. Không tự đoán tên model.
+    3. Gửi `Content-Type: application/json` với mọi thân JSON.
+    4. Với tác vụ và job: đọc `status` trong thân, đặt hạn chờ của riêng bạn, không tạo lại khi việc cũ chưa kết thúc.
+    5. Chỉ thử lại khi gặp 429, 502, 503, và có giới hạn số lần; không thử lại khi `message` có `model_not_found`.
+- **`flow-image`, `flow-video` và `cx/*` dùng tài khoản thật của chủ hub.** Hỏi người dùng trước khi chạy hàng loạt.
+- Những thứ không có, đừng thử: huỷ job, liệt kê job hoặc file, `/v1/models/{tên}`, `/v1/completions`, `/v1/moderations`, API Files và Batches của OpenAI, đếm token.
