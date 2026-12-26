@@ -17,6 +17,10 @@ Với một model cụ thể, hub SHALL liệt kê mọi máy đã biết kèm k
 - **WHEN** cài model sẽ để lại dưới 10 GB trống trên ổ chứa model
 - **THEN** máy đó hiện là không đủ, kèm số còn thiếu
 
+#### Scenario: Sai loại GPU
+- **WHEN** model chỉ chạy được trên card NVIDIA và máy là Mac
+- **THEN** máy đó hiện là không đủ, kèm lý do
+
 #### Scenario: Máy đang bận
 - **WHEN** một máy đủ tổng VRAM nhưng lúc này đang chạy việc khác
 - **THEN** máy đó vẫn đủ điều kiện

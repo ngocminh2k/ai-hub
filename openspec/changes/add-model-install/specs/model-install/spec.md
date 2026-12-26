@@ -47,6 +47,10 @@ Sau khi người dùng bấm cài, máy được chọn SHALL tự tải, dựng
 - **WHEN** một model GGUF nhỏ được cài trên một máy đủ điều kiện
 - **THEN** trạng thái đi qua chờ, đang tải kèm phần trăm, đang chuẩn bị, đang thử, sẵn sàng; và model có trong `GET /v1/models`
 
+#### Scenario: Mac chip Apple
+- **WHEN** cùng model đó được cài trên một Mac chip Apple đủ bộ nhớ
+- **THEN** nó chạy bằng GPU của Mac và gọi được như trên Windows
+
 #### Scenario: Máy hoặc mạng ngắt giữa chừng
 - **WHEN** máy khởi động lại khi đã tải được một nửa
 - **THEN** nó tự tải tiếp, và phần đã tải không bị tải lại

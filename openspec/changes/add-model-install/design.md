@@ -24,14 +24,15 @@ Mỗi khoá có đúng một người ghi, nên không có tranh chấp. Worker 
 Đã cân nhắc: gửi lệnh "cài đi" qua NATS. Bỏ, vì máy đang tắt sẽ lỡ lệnh.
 
 ### 2. Thông tin máy là một nhịp báo riêng
-`ai.registry.machine`, mỗi 10 giây: tên máy, phiên bản worker, tên GPU, VRAM tổng và trống, RAM, ổ đĩa trống ở thư mục model, các cách chạy hỗ trợ, có nhận lệnh cài không. Registry cũ bỏ qua subject này.
+`ai.registry.machine`, mỗi 10 giây: tên máy, hệ điều hành, phiên bản worker, tên GPU và loại (`cuda`, `metal`, `cpu`), VRAM tổng và trống, RAM, ổ đĩa trống ở thư mục model, các cách chạy hỗ trợ, có nhận lệnh cài không. Registry cũ bỏ qua subject này.
 
 ### 3. Ba cách chạy, một giao diện
 Một lớp `Served` thay cho năm adapter nhạc: quản lý tiến trình con, hạn giờ, tắt khi rảnh. Có hai kiểu con:
 - **`llama`**: `llama-server` nghe `127.0.0.1` ở cổng ngẫu nhiên với key ngẫu nhiên.
 - **`recipe`**: `recipes/<tên>/` gồm `recipe.json`, `serve.py`, `requirements.lock`. Giao thức JSON từng dòng như hiện nay, nay bắt buộc có dòng `{"ready": true, "device": ...}`.
 
-`recipe.json`: repo và commit trên Hugging Face, file cần tải, repo code (địa chỉ và commit), VRAM đã đo, hành động, ví dụ để chạy thử, giấy phép, có được dùng thương mại không.
+`recipe.json`: repo và commit trên Hugging Face, file cần tải, repo code (địa chỉ và commit), loại GPU chạy được, VRAM đã đo, hành động, ví dụ để chạy thử, giấy phép, có được dùng thương mại không.
+`moss-music` và `muq-eval` hiện viết riêng cho CUDA nên chỉ chọn được máy NVIDIA; ba model nhạc còn lại chỉ ghi thêm `metal` hoặc `cpu` sau khi đã chạy thật trên Mac.
 Đợt 4 chỉ thêm công thức chung nhận tên repo làm tham số, không thêm cơ chế.
 
 ### 4. Chọn cách chạy theo thứ tự
@@ -46,7 +47,7 @@ Ngữ cảnh mặc định 8.192 token, đổi được khi cài.
 
 ### 6. Chọn máy
 Loại các máy: offline, worker bản cũ, không nhận lệnh cài, không có GPU phù hợp, VRAM tổng < cần + 500 MB, ổ đĩa trống < phần phải tải × 1,1 + 10 GB. Trong các máy còn lại, chọn máy có tỉ lệ (tổng VRAM của các model đã khoá ÷ VRAM tổng) thấp nhất; bằng nhau thì máy còn nhiều ổ đĩa hơn; vẫn bằng thì theo tên. Hàm thuần, không gọi mạng, nên test hết được.
-Dùng VRAM **tổng**, không phải VRAM trống: lúc bấm cài, máy có thể đang bận việc khác.
+Dùng VRAM **tổng**, không phải VRAM trống: lúc bấm cài, máy có thể đang bận việc khác. Trên Mac, "VRAM tổng" là phần bộ nhớ chung mà hệ thống cho GPU dùng.
 
 ### 7. Yêu cầu trực tiếp phải theo luật VRAM
 Chat không đi qua hàng đợi được. Subject mới `ai.<tên>.http`: router gửi yêu cầu, worker trả phần đầu, các đoạn dữ liệu, rồi phần cuối, tới một hộp thư riêng. Trước khi nạp model, đường này dùng chung khoá nạp và phép kiểm chỗ trống với hàng đợi (`load`, `_room`). Hiện nay lệnh gọi đồng bộ bỏ qua luật này; giữ như vậy thì chat sẽ làm tràn VRAM khi có việc nhạc.
@@ -77,6 +78,13 @@ Thư mục model đổi được trên từng máy (`~\.nats-lan\worker.json`). 
 | `DELETE /v1/admin/models/{tên}` | gỡ |
 
 `machine` nhận tên máy, bỏ trống là tự chọn. Kho lưu danh sách `machines` vì hub đang chạy đã có model nằm trên hai máy; trang và API chỉ đặt một máy cho tới khi có người cần hơn.
+
+### 12. Bỏ khoảng chờ của hub
+- **Nhận việc:** router phát `ai.wake.<tên>` ngay sau khi đưa việc vào hàng đợi; worker đang chờ thì tỉnh dậy và chạy đúng đoạn kiểm hiện có. Mất tín hiệu thì nhịp 1 giây cũ vẫn nhận được việc. Không đổi luật chia việc.
+- **Chờ nhường 1 tới 4 giây:** bỏ qua khi `want.<tên>` chỉ có một máy.
+- **Kết nối NATS:** router giữ một kết nối trong một vòng lặp nền thay vì mở TLS cho mỗi yêu cầu.
+- **Danh sách model:** nhớ phần của 9router và Muse 5 giây; phần của hub luôn đọc mới.
+Đo lại bằng đúng phép đo đã ghi trong `hub-speed`. Không đạt mà nguyên nhân là Python thì đưa số ra để quyết định chuyển phần đó sang Rust.
 
 ## Risks / Trade-offs
 

@@ -2,7 +2,7 @@
 
 Mỗi task có test: viết test cho các scenario được nêu, chạy và thấy đỏ đúng lý do, rồi mới viết code. Test dùng máy tải Hugging Face giả và `llama-server` giả; không chạm hub thật, không tải trọng số thật.
 
-Cần trước: `add-one-command-host` task 1.1. Task 4.x cần thêm 2.2 và 3.2 của đợt đó.
+Cần trước: `add-desktop-app` task 1.1. Mục 4 cần thêm task 2.2 và 2.3 của đợt đó.
 
 ## 1. Phép thử trước khi viết
 
@@ -27,14 +27,17 @@ Cần trước: `add-one-command-host` task 1.1. Task 4.x cần thêm 2.2 và 3.
 - [ ] 4.2 Router: tìm tên trong hub trước, trả từng phần, embedding; kiểm chứng: test cho `hub-llm` xanh và toàn bộ test router cũ vẫn xanh
 - [ ] 4.3 `/v1/admin/models...`; kiểm chứng: test cho "Chỉ quản trị viên đổi được" và mọi mã lỗi trong spec xanh
 
+- [ ] 4.4 Bốn thay đổi ở mục 12 của `design.md`; kiểm chứng: test cho `hub-speed` xanh, và phép đo trên máy thật đạt cả bốn mức
+
 ## 5. Trang và tài liệu
 
-- [ ] 5.1 Phần "Cài model" ở tab Model: ô dán link, danh sách bản nén, bảng từng máy, tiến độ, thử lại, chuyển máy, gỡ, danh sách công thức có sẵn; kiểm chứng: test trình duyệt đi hết đường dán link tới sẵn sàng, dùng được bằng bàn phím và trên màn hình điện thoại
+- [ ] 5.1 Phần "Cài model" ở tab Model: ô dán link, danh sách bản nén, bảng từng máy, tiến độ, thử lại, chuyển máy, gỡ, danh sách công thức có sẵn; kiểm chứng: test trình duyệt đi hết đường dán link tới sẵn sàng, dùng được bằng bàn phím và trong cửa sổ hẹp
 - [ ] 5.2 Tab "Dùng thử" chat được với model của hub; kiểm chứng: test trình duyệt xanh
 - [ ] 5.3 `docs/API.md` và `docs/openapi.json`; kiểm chứng: `tests/test_docs.py` xanh
 
 ## 6. Kiểm và phát hành 1
 
 - [ ] 6.1 Nhờ `security-reviewer` xem `hub/hf.py`, `hub/models.py`, `hub/runner.py` và đường quản trị; kiểm chứng: không còn lỗi mức CRITICAL hoặc HIGH
-- [ ] 6.2 Thêm vào `clean-windows.yml`: cài một GGUF dưới 200 MB chạy bằng CPU rồi chat; kiểm chứng: workflow xanh
+- [ ] 6.2 Thêm vào `desktop.yml`: cài một GGUF dưới 200 MB rồi chat, trên Windows (CPU) và macOS; kiểm chứng: workflow xanh
 - [ ] 6.3 Chạy *bài thử người lạ* trên máy có GPU thật, thêm một máy thứ hai để kiểm tự chọn và khoá máy; kiểm chứng: đủ bốn bước, không gõ lệnh nào, có ảnh chụp từng bước
+- [ ] 6.4 Cài một GGUF trên Mac thật và gọi từ Windows; kiểm chứng: chạy bằng GPU của Mac. Chưa có Mac thì ghi rõ là chưa kiểm, không chặn bản Windows

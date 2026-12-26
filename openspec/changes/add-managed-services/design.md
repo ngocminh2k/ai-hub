@@ -24,10 +24,10 @@
 Trang chỉ bật được dịch vụ có tên trong `services.json`. API nhận tên, không nhận địa chỉ hay câu lệnh.
 
 ### 3. Chạy bằng cơ chế đã có
-Mỗi tiến trình là một tác vụ Windows qua `run-loop.ps1`, như NATS và router. Code nằm ở `services/<tên>/<phiên bản>/`, dữ liệu ở `services/<tên>/data/`, nên cập nhật không chạm dữ liệu. Phiên bản cũ được giữ lại một bản để quay lại.
+Ứng dụng AI Hub chạy và giữ tiến trình của dịch vụ như với NATS và router. Python chỉ ghi tên dịch vụ được bật; ứng dụng lấy câu lệnh từ `services.json` đi kèm, nên không ai đưa câu lệnh lạ vào được. Code nằm ở `services/<tên>/<phiên bản>/`, dữ liệu ở `services/<tên>/data/`, nên cập nhật không chạm dữ liệu. Phiên bản cũ được giữ lại một bản để quay lại.
 
 ### 4. Flow
-Hai tác vụ: ứng dụng và cầu nối. Hub sinh key và token, đặt `FLOW_BRIDGE_URL=http://127.0.0.1:18701/generate` và `MUSE2API_HOME` tới thư mục dữ liệu, rồi trỏ `AI_ROUTER_MUSE_ENV` của router vào file `.env` đó. ego lite cài bằng winget (`CitroLabs.EgoLite`), sau khi người dùng bấm đồng ý vì đó là phần mềm của bên thứ ba.
+Hai tiến trình: ứng dụng và cầu nối. Hub sinh key và token, đặt `FLOW_BRIDGE_URL=http://127.0.0.1:18701/generate` và `MUSE2API_HOME` tới thư mục dữ liệu, rồi trỏ `AI_ROUTER_MUSE_ENV` của router vào file `.env` đó. Trên Windows, ego lite cài bằng winget (`CitroLabs.EgoLite`); trên Mac dùng bộ cài `.dmg` của hãng. Cả hai chỉ chạy sau khi người dùng bấm đồng ý vì đó là phần mềm của bên thứ ba.
 Trạng thái từng bước lấy từ `/v1/models` và cầu nối: đã cài ego lite, đã có profile, profile đã đăng nhập, đã chọn profile.
 
 ### 5. 9router
