@@ -205,7 +205,8 @@ def test_models_show_vram_per_machine(env, monkeypatch):
     all_up(env)
     env.nc.rows[:] = [{**FakeNC.row("moss-music", "loadable", "MAIN_PC"), "vram_total_mb": 12288, "vram_free_mb": 10045}]
     assert machines(env, "moss-music") == [
-        {"machine": "MAIN_PC", "state": "loadable", "vram_total_mb": 12288, "vram_free_mb": 10045, "device": None}]
+        {"machine": "MAIN_PC", "state": "loadable", "vram_total_mb": 12288, "vram_free_mb": 10045, "device": None,
+         "vram_mb": None}]
 
 
 def test_every_machine_is_shown_and_old_or_stale_ones_too(env):
@@ -213,6 +214,6 @@ def test_every_machine_is_shown_and_old_or_stale_ones_too(env):
     env.nc.rows[:] = [FakeNC.row("muq-eval", "ready", "b", age=99),  # old registry: no VRAM fields
                       {**FakeNC.row("muq-eval", "ready", "a"), "vram_total_mb": 8192, "vram_free_mb": 100}]
     assert machines(env, "muq-eval") == [
-        {"machine": "a", "state": "ready", "vram_total_mb": 8192, "vram_free_mb": 100, "device": None},
+        {"machine": "a", "state": "ready", "vram_total_mb": 8192, "vram_free_mb": 100, "device": None, "vram_mb": None},
         {"machine": "b", "state": "offline", "vram_total_mb": None, "vram_free_mb": None, "device": None,
-         "reason": "no_heartbeat"}]
+         "vram_mb": None, "reason": "no_heartbeat"}]

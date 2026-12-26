@@ -1,0 +1,67 @@
+{
+ "repo": "ggml-org/SmolVLM-500M-Instruct-GGUF",
+ "commit": "72e986006ef53e37cdd3f6d4241c90b0f01df376",
+ "note": "public answer of /api/models/ggml-org/SmolVLM-500M-Instruct-GGUF/revision/main?blobs=true, fetched 2026-12-27 without a token; unused fields removed",
+ "body": {
+  "id": "ggml-org/SmolVLM-500M-Instruct-GGUF",
+  "author": "ggml-org",
+  "sha": "72e986006ef53e37cdd3f6d4241c90b0f01df376",
+  "private": false,
+  "gated": false,
+  "tags": [
+   "base_model:HuggingFaceTB/SmolVLM-500M-Instruct",
+   "base_model:quantized:HuggingFaceTB/SmolVLM-500M-Instruct",
+   "license:apache-2.0"
+  ],
+  "config": {},
+  "cardData": {
+   "license": "apache-2.0"
+  },
+  "gguf": {
+   "architecture": "llama",
+   "context_length": 8192
+  },
+  "siblings": [
+   {
+    "rfilename": ".gitattributes",
+    "size": 1803
+   },
+   {
+    "rfilename": "README.md",
+    "size": 268
+   },
+   {
+    "rfilename": "SmolVLM-500M-Instruct-Q8_0.gguf",
+    "size": 436806912,
+    "lfs": {
+     "sha256": "9d4612de6a42214499e301494a3ecc2be0abdd9de44e663bda63f1152fad1bf4",
+     "size": 436806912
+    }
+   },
+   {
+    "rfilename": "SmolVLM-500M-Instruct-f16.gguf",
+    "size": 820422912,
+    "lfs": {
+     "sha256": "26c2ee46ef9f8472b3d305a71703153a55f4f2c3baaa12ff5feb566fddb65343",
+     "size": 820422912
+    }
+   },
+   {
+    "rfilename": "mmproj-SmolVLM-500M-Instruct-Q8_0.gguf",
+    "size": 108783360,
+    "lfs": {
+     "sha256": "d1eb8b6b23979205fdf63703ed10f788131a3f812c7b1f72e0119d5d81295150",
+     "size": 108783360
+    }
+   },
+   {
+    "rfilename": "mmproj-SmolVLM-500M-Instruct-f16.gguf",
+    "size": 199468800,
+    "lfs": {
+     "sha256": "4b2fca922e549e9b9608f4ba56f93565dd5220e935ba5570a2a864a0fcc988a6",
+     "size": 199468800
+    }
+   }
+  ]
+ }
+}

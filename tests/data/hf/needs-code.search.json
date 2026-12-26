@@ -1,0 +1,5 @@
+{
+ "url": "/api/models?filter=base_model:quantized:microsoft/Phi-3.5-vision-instruct&filter=gguf&sort=downloads&limit=10",
+ "note": "fetched 2026-12-27, ids only",
+ "body": []
+}

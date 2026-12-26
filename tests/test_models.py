@@ -114,7 +114,8 @@ def test_hub_models_are_listed_with_the_job_endpoint(env):
     models, sources = catalog(env)
     assert models["muq-eval"] == {"id": "muq-eval", "object": "model", "kind": "local", "status": "loadable",
                                   "endpoint": "/v1/jobs",
-                                  "machines": [{"machine": "m1", "state": "loadable", "vram_total_mb": None, "vram_free_mb": None, "device": None}]}
+                                  "machines": [{"machine": "m1", "state": "loadable", "vram_total_mb": None, "vram_free_mb": None, "device": None,
+                                                "vram_mb": None}]}
     assert models["d3"]["endpoint"] == "/v1/systemone" and sources["hub"] == "ready"
 
 

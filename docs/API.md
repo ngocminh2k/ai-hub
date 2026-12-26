@@ -72,7 +72,7 @@ Các ví dụ `curl` bên dưới viết cho Git Bash, macOS và Linux. Chúng �
 
 ## 2. Địa chỉ và key
 
-**Địa chỉ.** Cổng 8131, HTTP thường, chỉ trong mạng LAN.
+**Địa chỉ.** Cổng 8131, HTTP thường, chỉ trong mạng LAN hoặc Tailscale. Gọi từ địa chỉ khác (Internet) thì hub trả 403 với `reason` là `not_local_network`, kể cả khi key đúng.
 
 | Phần mềm chạy ở đâu | Dùng |
 |---|---|
@@ -92,7 +92,7 @@ Lấy key ở đâu: chủ hub mở file `.nats-lan\router-key.txt` trong thư m
 $KEY = (Get-Content "$env:USERPROFILE\.nats-lan\router-key.txt").Trim()
 ```
 
-Không cần key: `/health`, `/v1/systemone`, link ảnh và video `/v1/media/...`, các trang tài liệu này, và trang quản lý ở `/`.
+Không cần key: `/v1/hub`, `/health`, `/v1/systemone`, link ảnh và video `/v1/media/...`, các trang tài liệu này, và trang quản lý ở `/`.
 
 **Trang quản lý.** Mở `http://ai-hub.local:8131/` bằng trình duyệt để xem máy, model và dùng thử. Tài liệu API này ở `/docs` (trước đây cũng ở `/`).
 
@@ -112,7 +112,11 @@ Không cần key: `/health`, `/v1/systemone`, link ảnh và video `/v1/media/..
 | Chép lời từ âm thanh | `POST /v1/audio/transcriptions` | `stt` | 7 |
 | Chấm điểm, gắn nhãn, mô tả nhạc | `POST /v1/files` rồi `POST /v1/jobs` | `local` | 8 |
 | Hỏi model D3 | `POST /v1/systemone` | `decision` | 9 |
+| Xem những việc đang chạy và đang chờ | `GET /v1/queue` | | 8 |
 | Xem hub còn sống không | `GET /health` | | 3.2 |
+| Biết đây là hub nào | `GET /v1/hub` | | 3.3 |
+| Xem các máy, đổi tên máy | `GET /v1/machines`, `PATCH /v1/admin/machines/{id}` | | 3.4 |
+| Mời máy mới vào hub | `POST`, `GET`, `DELETE /v1/admin/invite` | | 3.5 |
 
 Chưa biết chọn model nào thì bắt đầu bằng: chat `cx/gpt-6-luna`, ảnh `muse-image`, video `muse-video`, chép lời `cx/transcribe`.
 
@@ -127,15 +131,16 @@ curl -H "Authorization: Bearer $KEY" http://ai-hub.local:8131/v1/models
   {"id":"cx/gpt-6-luna","object":"model","kind":"chat","status":"ready","endpoint":"/v1/chat/completions"},
   {"id":"muse-image","object":"model","kind":"image","status":"ready","endpoint":"/v1/images/generations"},
   {"id":"audiobox","object":"model","kind":"local","status":"loadable","endpoint":"/v1/jobs",
-   "machines":[{"machine":"WORKER-PC","state":"loadable","vram_total_mb":16380,"vram_free_mb":4100,"device":null}]},
+   "machines":[{"machine":"WORKER-PC","state":"loadable","vram_total_mb":16380,"vram_free_mb":4100,"device":null,"vram_mb":2100}]},
   {"id":"muse-spark","object":"model","kind":"chat","status":"offline","endpoint":"/v1/chat/completions","reason":"proxy_failed"}],
- "sources":{"9router":"ready","muse-studio":"ready","hub":"ready"}}
+ "sources":{"9router":"ready","muse-studio":"ready","hub":"ready"},
+ "not_installed":[]}
 ```
 
 - `id`: gửi lại **đúng từng ký tự**, gồm cả tiền tố như `cx/`. Danh sách thay đổi theo tài khoản, nên hỏi lại thay vì viết cứng.
 - `endpoint`: đường gọi của model đó.
 - `status`: `ready` gọi được ngay; `busy` đang bận, job sẽ xếp hàng; `loadable` đã cài, lần gọi đầu chậm vì phải nạp; `offline` không dùng được. Với model `cx/`, `oc/`, `mmf/`, `ready` chỉ có nghĩa là có trong danh sách.
-- `machines`: với model chạy trong LAN, máy nào đang phục vụ, VRAM còn trống, và `device` là `cuda` hay `cpu` (trống khi model chưa nạp hoặc không báo).
+- `machines`: với model chạy trong LAN, máy nào đang phục vụ, VRAM còn trống, `device` là `cuda` hay `cpu` (trống khi model chưa nạp hoặc không báo), và `vram_mb` là số MB model cần khi nạp (`null` khi model không khai). `machine_id` là mã của máy (mục 3.4), để phân biệt hai máy trùng tên; máy chạy bản cũ không có.
 - `reason`: chỉ có khi `offline`, ở model và ở từng máy trong `machines`. Là một mã ngắn, gặp mã lạ thì coi như không rõ lý do:
 
 | `reason` | Nghĩa là |
@@ -148,6 +153,7 @@ curl -H "Authorization: Bearer $KEY" http://ai-hub.local:8131/v1/models
 | `stopped` | Máy vẫn báo về hub nhưng model không chạy |
 
 - `sources`: nguồn nào `offline` thì model của nguồn đó không có trong `data`.
+- `not_installed`: nguồn (`9router`, `muse-studio`) chưa bao giờ trả lời hub này. Coi là chưa cài, không phải lỗi. Đã từng trả lời rồi ngừng thì chỉ là `offline`.
 - Lần đầu sau 5 phút không ai hỏi có thể mất tới 25 giây; bình thường khoảng 1 giây.
 
 ### 3.2 Hub còn sống không
@@ -160,6 +166,67 @@ curl -H "Authorization: Bearer $KEY" http://ai-hub.local:8131/v1/models
 ```
 
 `registry` là các model chạy trong LAN; `age` là số giây từ lần báo gần nhất, quá 30 là máy đã im. `vram_total_mb`, `vram_free_mb`, `device` là `null` khi máy không báo. Hub hỏng thì mã là 503.
+
+### 3.3 Đây là hub nào
+
+`GET /v1/hub` không cần key:
+
+```json
+{"hub_id":"9a1f03c4d5e6b7a8","name":"PC-A","version":"1.0.0","epoch":1,
+ "host_id":"3f9c2b7a1d4e4f8a9b0c1d2e3f405162"}
+```
+
+`hub_id` lấy từ chứng chỉ của hub nên không đổi khi hub đổi địa chỉ (`null` khi hub không có chứng chỉ). Mọi câu
+trả lời của hub có header `X-AI-Hub` mang mã này.
+
+`epoch` là số lần hub đã đổi máy chủ (1 là máy chủ đầu tiên), `host_id` là mã của máy chủ hiện tại. Hai máy chủ của
+cùng một hub thì máy có `epoch` lớn hơn là máy đúng. Máy trả lời không còn là máy chủ thì `epoch` là 0, `host_id` rỗng.
+
+### 3.4 Các máy trong hub
+
+`GET /v1/machines` liệt kê mọi máy đã ghép, kể cả máy chưa có model nào:
+
+```json
+{"machines":[{"id":"3f9c2b7a1d4e4f8a9b0c1d2e3f405162","name":"PC-A","os":"windows","online":true,"age":3.1,
+  "version":"1.0.0","gpu":{"name":"NVIDIA GeForce RTX 4080","type":"cuda","total_mb":16376,"free_mb":4100},
+  "ram_mb":32600,"disk_free_mb":210000,"accept_installs":true,"via":"lan","duplicate_id":false}]}
+```
+
+- `id` không đổi khi đổi tên. `online` là `false` khi máy im quá 30 giây. `gpu` là `null` khi máy không có GPU dùng
+  được; trên Mac chip Apple, `total_mb` là phần bộ nhớ chung mà GPU dùng được.
+- `via`: máy đang nối tới hub qua `lan` hay `tailscale`.
+- `duplicate_id`: hai máy đang chạy với cùng một mã (thường do chép thư mục `.nats-lan` sang máy khác).
+- Máy chạy bản cũ không có trong danh sách này, nhưng model của nó vẫn được phục vụ.
+
+Đổi tên máy hoặc bật tắt việc nhận lệnh cài; máy đó tự lưu rồi mới trả lời, nên nó phải đang online:
+
+```bash
+curl -X PATCH -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{"name":"May phong khach","accept_installs":false}' http://ai-hub.local:8131/v1/admin/machines/<id>
+```
+
+Trả về đối tượng máy như trên. Lỗi có thêm `reason`: 404 `no_such_machine`, 503 `machine_offline`, 409
+`duplicate_machine`, 422 `bad_name` (rỗng, quá 40 ký tự, có ký tự điều khiển) hoặc `bad_request`.
+
+### 3.5 Mời máy mới
+
+```bash
+curl -X POST -H "Authorization: Bearer $KEY" http://ai-hub.local:8131/v1/admin/invite
+```
+
+```json
+{"status":"waiting","expires_at":"2027-01-01T10:10:00Z","addrs":["192.168.1.30"],"code":"12345678",
+ "command":"powershell -NoProfile ..."}
+```
+
+Mã 8 số dùng được một lần, trong 10 phút. Gõ mã trong ứng dụng ở máy mới, hoặc dán `command` vào máy Windows mới.
+Không tự thấy hub thì gõ một địa chỉ trong `addrs`. Đang có mã còn sống thì `POST` trả lại chính mã đó.
+
+- `GET` cùng đường: `status` là `waiting`, `paired` (kèm `peer`), `expired`, `exhausted` (sai quá năm lần) hoặc
+  `cancelled`. `code` và `command` chỉ có khi `waiting`.
+- `DELETE` huỷ mã, trả 204.
+- Lỗi có `reason`: 404 `no_invite` (chưa mời lần nào), 409 `pair_port_in_use` (cổng 8132 đang bị giữ, thường là cửa sổ
+  `invite.ps1`), 409 `not_host`, 503 `lan_disabled` (hub chỉ nghe trên chính máy chủ) hoặc `no_lan_address`.
 
 ## 4. Chat
 
@@ -409,7 +476,7 @@ curl -H "Authorization: Bearer $KEY" -H "Expect:" \
 # 2. Tạo job
 curl http://ai-hub.local:8131/v1/jobs -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
   -d '{"model":"muq-eval","file":"1eb04d975871139a626b808d.mp3"}'
-# {"id": "db355835744b4828acc26d4fa7ac908f", "status": "queued"}
+# {"id": "db355835744b4828acc26d4fa7ac908f", "status": "queued", "state": "waiting", "ahead": 2, "wait_seconds": 8.4}
 
 # 3. Hỏi lại mỗi 2 tới 5 giây cho tới khi status là completed hoặc failed
 curl -H "Authorization: Bearer $KEY" http://ai-hub.local:8131/v1/jobs/db355835744b4828acc26d4fa7ac908f
@@ -465,13 +532,53 @@ print(analyze("clap-mood", "bai-hat.mp3", labels=["piano ballad", "synth pop", "
 | `file` | có, trừ khi gửi `input.audio_b64` | `id` từ bước gửi file |
 | `input` | không | Tuỳ chọn của từng model. Tên trường viết sai bị bỏ qua mà không báo lỗi |
 | `input.audio_b64` | không | Thay cho `file` khi âm thanh nhỏ (dưới khoảng 9 MB): nội dung file dạng base64 |
+| `deadline_seconds` | không | Số nguyên 1 tới 86400. Sau ngần ấy giây mà job chưa bắt đầu thì bỏ: `failed` với `reason` là `expired` |
 
 **Hỏi kết quả: `GET /v1/jobs/{id}`**
 
 - `queued` nghĩa là đang chờ **hoặc** đang chạy. Kết quả được giữ 24 giờ.
+- Job xong có `machine` (tên máy đã chạy), `machine_id` và header `X-AI-Machine` (mã máy, mục 3.4; máy bản cũ không có).
 - Job hỏng vẫn trả HTTP 200, với `status` là `failed` và lý do trong `error`. Luôn đọc `status`.
 - `seconds` ở ngoài gồm cả lúc nạp model, không gồm lúc xếp hàng. `result.seconds` chỉ là lúc model làm việc.
-- Mỗi model làm một job mỗi lúc. Không huỷ được job. Gửi lại là tạo job mới, nên đừng gửi lại khi job cũ còn `queued`.
+- Mỗi model làm một job mỗi lúc trên mỗi máy. Gửi lại là tạo job mới, nên đừng gửi lại khi job cũ còn `queued`.
+- Máy đang chạy job mà tắt thì máy khác, hoặc chính nó khi bật lại, làm lại job đó, tối đa 3 lần.
+
+**Còn chờ bao lâu.** Khi `status` là `queued`, câu trả lời lúc tạo và lúc hỏi có thêm:
+
+| Trường | Nghĩa là |
+|---|---|
+| `state` | `waiting`: đang chờ; `running`: đang chạy |
+| `ahead` | Số job và lời gọi đứng trước, tính cả cái đang chạy |
+| `wait_seconds` | Ước tính số giây còn chờ, theo các lần chạy gần đây. `null` khi hub chưa đo được lần nào |
+
+Cả ba là `null` khi model còn một máy chưa cập nhật bản mới: khi đó job vẫn chạy như trước, nhưng không huỷ và không đặt hạn chờ được (409 `not_supported`).
+
+**Chia lượt: header `X-AI-Client`.** Mọi lời gọi tới một model trong LAN, kể cả `/v1/systemone`, đứng chung một hàng. Nhiều chương trình cùng chờ thì mỗi chương trình được một lượt, nên gửi 10 job một lúc không làm chương trình khác phải chờ cả 10. Hãy đặt cho phần mềm của bạn một tên cố định, ví dụ `X-AI-Client: cham-nhac` (chữ không dấu, số, `.`, `_`, `-`, tối đa 64 ký tự). Không có header này, hoặc tên không hợp lệ, thì hub chia theo địa chỉ máy gọi. Mỗi chương trình có tối đa 10 việc chờ cho một model, quá thì nhận 429 (`caller_full`).
+
+**Huỷ job đang chờ: `DELETE /v1/jobs/{id}`**
+
+```bash
+curl -X DELETE -H "Authorization: Bearer $KEY" http://ai-hub.local:8131/v1/jobs/db355835744b4828acc26d4fa7ac908f
+```
+
+- 200: đã huỷ, job không bao giờ chạy. Từ đó job là `failed` với `reason` là `cancelled`.
+- 409: không huỷ được, `error.reason` nói vì sao: `already_running` (job chạy tiếp), `already_done`, `not_supported`.
+- 404: không có job này, hoặc đã quá 24 giờ.
+
+**Xem cả hàng: `GET /v1/queue`**
+
+```json
+{"data":[
+  {"id":"db355835744b4828acc26d4fa7ac908f","model":"muq-eval","machine":"WORKER-PC","caller":"cham-nhac","state":"running","ahead":0,"wait_seconds":0.0,"seconds":12.4,"cancellable":false},
+  {"id":"0b1f6a0c7a3e4c0f9d2b8e5a6c7d8e9f","model":"muq-eval","machine":null,"caller":"192.168.1.20","state":"waiting","ahead":1,"wait_seconds":4.2,"seconds":3.0,"cancellable":true}]}
+```
+
+- Việc đang chạy đứng trước, rồi tới việc đang chờ theo thứ tự sẽ chạy. `ahead` đếm riêng cho từng model.
+- `seconds`: đã chạy, hoặc đã chờ, bao lâu. `machine` là `null` khi chưa máy nào nhận.
+- `cancellable`: huỷ được bằng `DELETE /v1/jobs/{id}`. Lời gọi thẳng (như `/v1/systemone`) có trong danh sách nhưng không huỷ được.
+- Không có nội dung của việc. Job của model còn một máy bản cũ không có trong danh sách.
+
+`reason` của một job `failed`, khi lỗi không phải do model: `cancelled`, `expired`, `machine_lost` (chạy 3 lần, lần nào máy cũng mất liên lạc), `lost` (hub mất job: gửi lại).
 
 **Chọn model**
 
@@ -539,7 +646,7 @@ Bài được cắt thành đoạn 30 giây và các đoạn tính ngang nhau, k
 
 ## 9. Model D3
 
-`POST /v1/systemone`. D3 đọc một nội dung (chữ, JSON, ảnh, video) rồi trả lời các câu hỏi của bạn bằng **xác suất**, không viết chữ. Hợp để phân loại, lọc và chấm điểm. Không cần key, và dữ liệu không ra khỏi mạng LAN.
+`POST /v1/systemone`. D3 đọc một nội dung (chữ, JSON, ảnh, video) rồi trả lời các câu hỏi của bạn bằng **xác suất**, không viết chữ. Hợp để phân loại, lọc và chấm điểm. Không cần key, và dữ liệu không ra khỏi mạng LAN. Câu trả lời có header `X-AI-Machine` (mã máy đã chạy, mục 3.4; máy bản cũ không có).
 
 ```bash
 curl http://ai-hub.local:8131/v1/systemone -H "Content-Type: application/json" -d @- <<'EOF'
@@ -618,7 +725,10 @@ print(r.json()["answers"]["co_chu"]["noul"])
 
 - D3 tự tắt sau 10 phút không dùng để nhả VRAM. Yêu cầu kế tiếp tự bật lại và chờ từ 30 giây tới 2 phút. Sau đó mỗi yêu cầu mất khoảng 1 giây với chữ, 1,5 tới 5 giây với ảnh hoặc video.
 - Tối đa 3 yêu cầu cùng lúc cho cả mạng. Yêu cầu thứ tư nhận 429 ngay: chờ số giây trong `Retry-After` rồi gửi lại.
+- Yêu cầu đứng chung hàng với các job của D3 và được chia lượt theo `X-AI-Client` (mục 8). Quá 900 giây chưa tới lượt thì nhận 504 và yêu cầu không chạy nữa.
+- D3 chưa bật thì phải chờ job đang chạy của model khác trên máy đó xong, vì D3 cần cả card.
 - Ngắt kết nối không huỷ được yêu cầu, chỗ đó vẫn bị giữ tới khi D3 làm xong. Đặt thời gian chờ ít nhất 300 giây.
+- D3 làm một yêu cầu quá 10 phút thì bạn nhận lỗi 502, còn yêu cầu sau vẫn phải chờ D3 làm xong yêu cầu đó.
 
 **Chạy hàng loạt:** xếp hàng bằng `POST /v1/jobs` (cần key), rồi hỏi `GET /v1/jobs/{id}` như mục 8. Kết quả nằm trong `result`.
 
@@ -636,15 +746,16 @@ Hầu hết lỗi có dạng:
 {"error":{"message":"bad or missing router key: see GET /docs","type":"router_error","code":401}}
 ```
 
-`type` là `router_error` nghĩa là hub tự trả lời. Giá trị khác là lỗi của dịch vụ phía sau, được chuyển nguyên văn. Riêng `/v1/systemone` và `/health` trả `{"error":"<chuỗi>"}`.
+`type` là `router_error` nghĩa là hub tự trả lời. Giá trị khác là lỗi của dịch vụ phía sau, được chuyển nguyên văn. Riêng `/v1/systemone` và `/health` trả `{"error":"<chuỗi>"}`. Lỗi của `/v1/machines`, `/v1/admin/...` và lỗi 403 có thêm `reason` (mã ngắn) và `details`.
 
 | Mã | Thường là do | Việc nên làm |
 |---|---|---|
 | 400 | JSON hỏng, thiếu `model`, tuỳ chọn không hợp lệ, hoặc Flow từ chối nội dung | Sửa yêu cầu, đừng gửi lại y nguyên |
 | 401 | Thiếu key hoặc sai key | Kiểm lại key và chữ `Bearer` |
 | 402 | Tài khoản Google Flow hết credit | Chờ chủ hub nạp, hoặc đổi model |
+| 403 | Gọi từ địa chỉ ngoài máy chủ, LAN và Tailscale (`not_local_network`) | Gọi qua LAN hoặc Tailscale |
 | 404 | Sai đường dẫn, sai phương thức, thừa dấu `/` ở cuối, tác vụ hoặc file đã hết hạn, hoặc tên model không có tiền tố | So với mục 3; lấy `id` từ `GET /v1/models` |
-| 409 | `Idempotency-Key` đã dùng cho một nội dung khác | Đổi key |
+| 409 | `Idempotency-Key` đã dùng cho một nội dung khác; hoặc job không huỷ được, không đặt hạn chờ được (mục 8) | Đổi key; với job thì đọc `reason` |
 | 411 | Gửi theo kiểu chunked, thiếu `Content-Length` | Đọc hết nội dung vào bộ nhớ rồi gửi, hoặc truyền file để thư viện tự biết kích thước |
 | 413 | Vượt giới hạn dung lượng (mục 11) | Gửi file nhỏ hơn, hoặc dùng `/v1/files` |
 | 422 | Trường thiếu hoặc sai kiểu; JSON gửi mà thiếu `Content-Type: application/json` | Đọc `message` |
@@ -664,7 +775,8 @@ Lỗi giữa chừng khi stream vẫn là HTTP 200: kết nối đóng mà chưa
 | Một file gửi lên `/v1/files` | 200 MB |
 | Tổng các file đang giữ | 10 GB |
 | Thân của `POST /v1/jobs` | 12 MB |
-| Job đang chờ cho mỗi model | 10 |
+| Việc đang chờ cho mỗi model, của một chương trình | 10 |
+| Việc đang chờ cho mỗi model, của mọi chương trình | 100 (10 khi model còn một máy bản cũ) |
 | Lần gửi file cùng lúc | 4 |
 | Yêu cầu D3 cùng lúc | 3 |
 | Thời gian chờ một câu trả lời | 900 giây |
@@ -691,4 +803,4 @@ Thời gian chờ nên đặt trong phần mềm của bạn: chat 120 giây, t�
     4. Với tác vụ và job: đọc `status` trong thân, đặt hạn chờ của riêng bạn, không tạo lại khi việc cũ chưa kết thúc.
     5. Chỉ thử lại khi gặp 429, 502, 503, và có giới hạn số lần; không thử lại khi `message` có `model_not_found`.
 - **`flow-image`, `flow-video` và `cx/*` dùng tài khoản thật của chủ hub.** Hỏi người dùng trước khi chạy hàng loạt.
-- Những thứ không có, đừng thử: huỷ job, liệt kê job hoặc file, `/v1/models/{tên}`, `/v1/completions`, `/v1/moderations`, API Files và Batches của OpenAI, đếm token.
+- Những thứ không có, đừng thử: huỷ job đang chạy, liệt kê job đã xong hoặc file, `/v1/models/{tên}`, `/v1/completions`, `/v1/moderations`, API Files và Batches của OpenAI, đếm token.

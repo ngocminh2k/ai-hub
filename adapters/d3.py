@@ -8,6 +8,7 @@ D3_START_CMD = os.environ.get("D3_START_CMD", "schtasks /run /tn D3-Server")
 D3_START_WAIT = int(os.environ.get("D3_START_WAIT", "180"))
 D3_START_RETRY = 10  # seconds between start attempts
 D3_REQ_TIMEOUT = int(os.environ.get("D3_REQ_TIMEOUT", "600"))  # keep below AI_GATEWAY_TIMEOUT (900)
+HOUR = 3600  # D3 may go on that long with an answer that came too late for its caller
 _start_lock = asyncio.Lock()  # one D3 start at a time: concurrent jobs queue here
 
 
@@ -104,6 +105,8 @@ async def _ensure_up():
 class Adapter:
     capability = "d3"
     actions = ["health", "systemone"]
+    whole_card = True
+    late = None  # the last request to D3
 
     async def state(self):
         try:
@@ -113,6 +116,13 @@ class Adapter:
             return "loadable" if env and os.path.exists(env) else "offline"
         return "ready" if h.get("status") == "ready" else "loadable"
 
+    async def _ask(self, payload, key):
+        """D3's answer. After D3_REQ_TIMEOUT the caller is told, but D3 goes on: `late` ends when it does."""
+        self.late = asyncio.ensure_future(asyncio.to_thread(_http, "/v1/systemone", payload, key, HOUR))
+        if not (await asyncio.wait({self.late}, timeout=D3_REQ_TIMEOUT))[0]:
+            raise TimeoutError(f"D3 did not answer within {D3_REQ_TIMEOUT} s")
+        return self.late.result()
+
     async def run(self, action, payload):
         if action == "health":
             return await asyncio.to_thread(_http, "/health")
@@ -120,16 +130,15 @@ class Adapter:
             key = await asyncio.to_thread(_key)  # before the health check: nothing slow between it and the request
             await _ensure_up()
             payload, held = await _expand(payload)
-            send = lambda: asyncio.to_thread(_http, "/v1/systemone", payload, key, D3_REQ_TIMEOUT)
             try:
                 try:
-                    return await send()
+                    return await self._ask(payload, key)
                 except (ConnectionError, urllib.error.URLError) as e:
                     if not isinstance(getattr(e, "reason", e), ConnectionError):
                         raise  # HTTPError: D3 did answer. A timeout: it may still be working
                     # D3 exits when idle and can take a request down with it. It keeps no state: ask once more
                     await _ensure_up()
-                    return await send()
+                    return await self._ask(payload, key)
             finally:
                 if held:
                     await _cleanup(*held)

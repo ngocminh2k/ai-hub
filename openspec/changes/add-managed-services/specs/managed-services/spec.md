@@ -25,12 +25,24 @@ Trang quản lý SHALL liệt kê các dịch vụ đi kèm và cho bật từng
 - **WHEN** một bước cài không thành công
 - **THEN** trang nêu bước hỏng và lý do, có nút thử lại, và phần còn lại của hub chạy bình thường
 
+#### Scenario: Chưa đồng ý phần mềm bên thứ ba
+- **WHEN** bật Google Flow cần cài ego lite mà người dùng chưa đồng ý
+- **THEN** không có gì được cài, và trang nói phần mềm đó là gì, của ai
+
+#### Scenario: Hub chạy không có ứng dụng
+- **WHEN** hub chạy bằng tác vụ Windows cũ và người dùng bật một dịch vụ
+- **THEN** hub nói cần chuyển sang ứng dụng AI Hub, và không cài gì
+
 ### Requirement: Dẫn từng bước cho việc phải làm tay
 Với việc chỉ con người làm được, trang SHALL liệt kê từng việc theo thứ tự, kèm trạng thái đọc từ dịch vụ. Hub MUST NOT hỏi hay lưu mật khẩu Google hoặc mật khẩu nhà cung cấp.
 
 #### Scenario: Chưa đăng nhập Google Flow
 - **WHEN** Flow đang chạy nhưng chưa có tài khoản nào đăng nhập
 - **THEN** trang nêu việc cần làm tiếp theo, và `flow-image` hiện là chưa dùng được kèm lý do
+
+#### Scenario: Mở trang từ máy khác
+- **WHEN** người dùng xem việc phải làm tay từ một máy không phải máy chủ
+- **THEN** trang nêu tên máy chủ cần tới để đăng nhập, và không đưa link không mở được từ đây
 
 #### Scenario: Làm xong việc
 - **WHEN** người dùng đăng nhập xong
@@ -48,15 +60,19 @@ Khi dịch vụ đã chạy trên máy do người dùng tự cài, hub SHALL d�
 - **THEN** việc bật dừng lại và nêu tên phần mềm cùng số cổng
 
 ### Requirement: Chỉ cài thứ đã ghim
-Hub SHALL chỉ cài được các dịch vụ có tên trong danh sách của repo, đúng phiên bản và mã băm đã ghi. API MUST NOT nhận địa chỉ tải hay câu lệnh từ người gọi, và MUST cần key quản trị.
+Hub SHALL chỉ cài được các dịch vụ có tên trong danh sách của repo, đúng phiên bản và mã băm đã ghi. Dịch vụ MUST NOT tự tải thêm code khi cài hay khi chạy. Ngoại lệ duy nhất là ego lite, do người dùng đồng ý riêng. API MUST NOT nhận địa chỉ tải hay câu lệnh từ người gọi, và MUST cần key của hub.
 
 #### Scenario: Tên lạ
 - **WHEN** có yêu cầu bật một dịch vụ không có trong danh sách
 - **THEN** hub trả 404 và không tải gì
 
-#### Scenario: Key thường
-- **WHEN** một phần mềm dùng key gọi AI để bật dịch vụ
-- **THEN** hub trả 403
+#### Scenario: Không có key
+- **WHEN** một yêu cầu bật dịch vụ không có key đúng
+- **THEN** hub trả 401
+
+#### Scenario: Chạy khi không có Internet
+- **WHEN** 9router đã cài xong và máy mất Internet trước lần chạy đầu
+- **THEN** 9router vẫn khởi động được
 
 ### Requirement: Dịch vụ chỉ nghe trên máy chủ
 Dịch vụ do hub cài MUST chỉ nhận kết nối từ chính máy chủ. Máy khác dùng nó qua hub và key của hub.
@@ -64,6 +80,14 @@ Dịch vụ do hub cài MUST chỉ nhận kết nối từ chính máy chủ. M�
 #### Scenario: Máy khác gọi thẳng
 - **WHEN** một máy trong LAN nối thẳng vào cổng của Flow hoặc 9router do hub cài
 - **THEN** không nối được
+
+#### Scenario: Trang web lạ trên máy chủ
+- **WHEN** một chương trình hoặc trang web trên máy chủ gọi thẳng 9router do hub cài mà không có key
+- **THEN** 9router trả 401
+
+#### Scenario: Mật khẩu mặc định
+- **WHEN** dịch vụ vừa được cài
+- **THEN** không mật khẩu hay key nào của nó là giá trị mặc định của nhà phát hành, và không giá trị nào nằm trong nhật ký
 
 ### Requirement: Tắt và cập nhật không mất dữ liệu
 Tắt dịch vụ SHALL dừng nó và giữ dữ liệu. Cập nhật SHALL giữ tài khoản, thiết lập và file đã tạo; bản mới không chạy được thì hub MUST quay về bản cũ.
@@ -74,4 +98,8 @@ Tắt dịch vụ SHALL dừng nó và giữ dữ liệu. Cập nhật SHALL gi�
 
 #### Scenario: Bản mới hỏng
 - **WHEN** bản mới không trả lời sau khi cập nhật
-- **THEN** bản cũ chạy lại và trang nói cập nhật không thành công
+- **THEN** bản cũ chạy lại với tài khoản và thiết lập như trước khi cập nhật, ảnh và video đã tạo còn đủ, và trang nói cập nhật không thành công
+
+#### Scenario: Mất điện giữa lúc cập nhật
+- **WHEN** máy tắt khi đang cập nhật một dịch vụ
+- **THEN** lần khởi động sau quay về bản cũ, không mất dữ liệu

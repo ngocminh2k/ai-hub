@@ -1,0 +1,122 @@
+{
+ "repo": "meta-llama/Llama-3.1-8B-Instruct",
+ "commit": "0e9e39f249a16976918f6564b8830bc894c89659",
+ "note": "public answer of /api/models/meta-llama/Llama-3.1-8B-Instruct/revision/main?blobs=true, fetched 2026-12-27 without a token; unused fields removed",
+ "body": {
+  "id": "meta-llama/Llama-3.1-8B-Instruct",
+  "author": "meta-llama",
+  "sha": "0e9e39f249a16976918f6564b8830bc894c89659",
+  "private": false,
+  "gated": "manual",
+  "pipeline_tag": "text-generation",
+  "library_name": "transformers",
+  "tags": [
+   "base_model:meta-llama/Llama-3.1-8B",
+   "base_model:finetune:meta-llama/Llama-3.1-8B",
+   "license:llama3.1"
+  ],
+  "config": {
+   "architectures": [
+    "LlamaForCausalLM"
+   ],
+   "model_type": "llama"
+  },
+  "cardData": {
+   "license": "llama3.1"
+  },
+  "siblings": [
+   {
+    "rfilename": ".gitattributes",
+    "size": 1519
+   },
+   {
+    "rfilename": "LICENSE",
+    "size": 7627
+   },
+   {
+    "rfilename": "README.md",
+    "size": 44044
+   },
+   {
+    "rfilename": "USE_POLICY.md",
+    "size": 4691
+   },
+   {
+    "rfilename": "config.json",
+    "size": 855
+   },
+   {
+    "rfilename": "generation_config.json",
+    "size": 184
+   },
+   {
+    "rfilename": "model-00001-of-00004.safetensors",
+    "size": 4976698672,
+    "lfs": {
+     "sha256": "2b1879f356aed350030bb40eb45ad362c89d9891096f79a3ab323d3ba5607668",
+     "size": 4976698672
+    }
+   },
+   {
+    "rfilename": "model-00002-of-00004.safetensors",
+    "size": 4999802720,
+    "lfs": {
+     "sha256": "09d433f650646834a83c580877bd60c6d1f88f7755305c12576b5c7058f9af15",
+     "size": 4999802720
+    }
+   },
+   {
+    "rfilename": "model-00003-of-00004.safetensors",
+    "size": 4915916176,
+    "lfs": {
+     "sha256": "fc1cdddd6bfa91128d6e94ee73d0ce62bfcdb7af29e978ddcab30c66ae9ea7fa",
+     "size": 4915916176
+    }
+   },
+   {
+    "rfilename": "model-00004-of-00004.safetensors",
+    "size": 1168138808,
+    "lfs": {
+     "sha256": "92ecfe1a2414458b4821ac8c13cf8cb70aed66b5eea8dc5ad9eeb4ff309d6d7b",
+     "size": 1168138808
+    }
+   },
+   {
+    "rfilename": "model.safetensors.index.json",
+    "size": 23950
+   },
+   {
+    "rfilename": "original/consolidated.00.pth",
+    "size": 16060617592,
+    "lfs": {
+     "sha256": "ab33d910f405204e5d388bc3521503584800461dc96808e287821dd451c1edac",
+     "size": 16060617592
+    }
+   },
+   {
+    "rfilename": "original/params.json",
+    "size": 199
+   },
+   {
+    "rfilename": "original/tokenizer.model",
+    "size": 2183982,
+    "lfs": {
+     "sha256": "82e9d31979e92ab929cd544440f129d9ecd797b69e327f80f17e1c50d5551b55",
+     "size": 2183982
+    }
+   },
+   {
+    "rfilename": "special_tokens_map.json",
+    "size": 296
+   },
+   {
+    "rfilename": "tokenizer.json",
+    "size": 9085657
+   },
+   {
+    "rfilename": "tokenizer_config.json",
+    "size": 55351
+   }
+  ]
+ }
+}

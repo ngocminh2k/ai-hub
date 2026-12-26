@@ -67,6 +67,147 @@ def test_bundle_says_why_it_cannot_pack(tmp_path, monkeypatch):
         pairing.bundle(tmp_path)
 
 
+def test_bundle_has_the_pinned_tools_list(tmp_path):
+    root = fake_repo(tmp_path / "repo")
+    (root / "tools.json").write_text("{}")
+    subprocess.run(["git", "-C", str(root), "add", "tools.json"], check=True, capture_output=True)
+    assert "tools.json" in zipfile.ZipFile(io.BytesIO(pairing.bundle(root))).namelist()
+
+
+def installed(tmp_path, listed=("hub/a.py", "adapters/x.py")):
+    """An installed copy: no git, a bundle-manifest.json, and files that are not the package's lying around."""
+    root = tmp_path / "app"
+    for name in ("hub/a.py", "adapters/x.py", "adapters/rieng.py", "hub/ghi-chu.env", "hub/khoa.pem", "secret.txt"):
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_bytes(f"{name}\n".encode())
+    manifest = {name: hashlib.sha256(f"{name}\n".encode()).hexdigest() for name in listed}
+    (root / "bundle-manifest.json").write_text(json.dumps(manifest))
+    return root
+
+
+def test_without_git_the_bundle_holds_exactly_what_the_manifest_lists(tmp_path, monkeypatch):
+    monkeypatch.setattr(pairing.subprocess, "run", lambda *a, **kw: pytest.fail("ran git"))
+    os.utime(installed(tmp_path) / "hub" / "a.py", (1_600_000_000, 1_600_000_000))
+    z = zipfile.ZipFile(io.BytesIO(pairing.bundle(tmp_path / "app")))
+    assert sorted(z.namelist()) == ["adapters/x.py", "hub/a.py"]
+    assert z.read("hub/a.py") == b"hub/a.py\n"
+    info = z.getinfo("hub/a.py")
+    assert info.compress_type == zipfile.ZIP_DEFLATED and info.date_time[:5] == time.localtime(1_600_000_000)[:5]
+
+
+@pytest.mark.parametrize("damage", ["changed", "missing"])
+def test_a_file_that_is_not_as_listed_stops_the_bundle_and_is_named(tmp_path, damage):
+    root = installed(tmp_path)
+    if damage == "changed":
+        (root / "hub" / "a.py").write_text("changed\n")
+    else:
+        (root / "hub" / "a.py").unlink()
+    with pytest.raises(SystemExit, match="hub/a.py"):
+        pairing.bundle(root)
+
+
+@pytest.mark.parametrize("name", ["secret.txt", "hub/../secret.txt", "../secret.txt", "hub\\a.py", "C:/x", ""])
+def test_the_manifest_cannot_add_files_from_elsewhere(tmp_path, name):
+    root = installed(tmp_path)
+    (root / "bundle-manifest.json").write_text(json.dumps({name: "0" * 64}))
+    with pytest.raises(SystemExit, match="not part of the package"):
+        pairing.bundle(root)
+
+
+def test_a_broken_manifest_stops_the_bundle(tmp_path):
+    root = installed(tmp_path)
+    (root / "bundle-manifest.json").write_text("[1]")
+    with pytest.raises(SystemExit, match="bundle-manifest.json"):
+        pairing.bundle(root)
+
+
+# ---- uv for the new machine ----
+
+def test_the_hub_serves_uv_and_the_script_carries_its_hash(tmp_path, monkeypatch):
+    root = fake_repo(tmp_path / "repo", join="__ZIP_SHA256__ __UV_SHA256__")
+    monkeypatch.setattr(pairing, "ROOT", root)
+    (tmp_path / "uv.exe").write_bytes(b"uv program")
+    monkeypatch.setattr(pairing, "uv_exe", lambda: tmp_path / "uv.exe")
+    files, sha = pairing.join_files()
+    assert files["/uv.exe"] == b"uv program"
+    assert files["/join.ps1"].decode().split()[1] == hashlib.sha256(b"uv program").hexdigest().upper()
+    assert hashlib.sha256(files["/join.ps1"]).hexdigest().upper() == sha
+
+
+def test_uv_comes_from_the_pinned_tools(monkeypatch, tmp_path):
+    from hub import tools
+    asked = []
+    monkeypatch.setattr(tools, "ensure", lambda name, platform: asked.append((name, platform)) or tmp_path)
+    assert pairing.uv_exe() == tmp_path / "uv.exe" and asked == [("uv", "windows")]
+
+    def broken(name, platform):
+        raise tools.ToolError("network", name)
+    monkeypatch.setattr(tools, "ensure", broken)
+    with pytest.raises(SystemExit, match="uv: network"):
+        pairing.uv_exe()
+
+
+# ---- a rejected request ----
+
+def raw_post(port, length, body):
+    """A POST whose body is still on its way when the headers arrive -> everything received."""
+    with socket.create_connection(("127.0.0.1", port)) as s:
+        s.settimeout(10)
+        s.sendall(f"POST /pair/start HTTP/1.1\r\nContent-Length: {length}\r\n\r\n".encode())
+        time.sleep(0.2)
+        s.sendall(body)
+        time.sleep(0.2)
+        got = b""
+        while data := s.recv(65536):
+            got += data
+    return got
+
+
+def test_a_rejected_request_with_a_body_still_gets_its_answer(cert):
+    """Closing with unread data resets the connection on Windows, and the answer is lost."""
+    with invited(cert) as (port, inv, result):
+        for _ in range(3):
+            got = raw_post(port, 60000, b"x" * 60000)
+            assert got.startswith(b"HTTP/1.0 400") and got.endswith(b'{"error": "bad request"}'), got
+        assert inv.started == 0
+
+
+@pytest.mark.parametrize("sends", ["nothing", "a byte at a time"])
+def test_a_rejected_client_cannot_hold_a_thread(cert, monkeypatch, sends):
+    monkeypatch.setattr(pairing._Handler, "timeout", 0.5)
+    with invited(cert) as (port, inv, result):
+        t = time.monotonic()
+        with socket.create_connection(("127.0.0.1", port)) as s:
+            s.settimeout(0.1)
+            s.sendall(b"POST /pair/start HTTP/1.1\r\nContent-Length: 1000000000\r\n\r\n")
+            while time.monotonic() - t < 5:
+                try:
+                    if sends != "nothing":
+                        s.send(b"x")
+                    if not s.recv(65536):
+                        break
+                except TimeoutError:
+                    pass
+                except OSError:
+                    break
+        assert time.monotonic() - t < 3
+
+
+def test_a_big_download_is_sent_in_pieces(cert, monkeypatch):
+    """One send of 40 MB would have to finish within the socket timeout."""
+    data = os.urandom(300_000)
+    sizes, real = [], pairing._Handler.setup
+
+    def setup(self):
+        real(self)
+        write = self.wfile.write
+        self.wfile.write = lambda b: sizes.append(len(b)) or write(b)
+    monkeypatch.setattr(pairing._Handler, "setup", setup)
+    with invited(cert, files={"/uv.exe": data}) as (port, inv, result):
+        assert call(port, "GET", "/uv.exe")[2] == data
+    assert max(sizes) <= 1 << 16
+
+
 # ---- served only while the code is alive ----
 
 def test_downloads_are_not_tries_and_everything_else_is_404(cert):

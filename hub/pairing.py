@@ -1,9 +1,10 @@
 """Hub setup (host-setup) and machine pairing: a one-time 8-digit code, SPAKE2 over plain HTTP, then the token
 and the hub's certificate encrypted with the agreed key. Never prints or logs the token; the code is only shown once."""
-import base64, datetime, hashlib, http.client, io, json, os, re, secrets, shutil, ssl, subprocess, sys, threading
-import time, zipfile
+import base64, contextlib, datetime, hashlib, http.client, io, json, os, re, secrets, shutil, socket, ssl, subprocess
+import sys, threading, time, zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+from urllib.parse import urlsplit
 
 from cryptography.fernet import Fernet
 from spake2 import SPAKE2_A, SPAKE2_B
@@ -13,12 +14,15 @@ from . import core
 PAIR_PORT, NATS_PORT = 8132, 4222
 TTL, TRIES, GRACE = 600, 5, 10  # a code lives TTL seconds and TRIES exchanges; GRACE for the last one to finish
 MAX_REQUEST = 4096
+MAX_DRAIN, CHUNK = 1 << 16, 1 << 16  # of a rejected request that is read away; of a download sent at once
 RESOLVE_TIMEOUT = 10  # with the 5 s connect this stays under the 15 s the user is promised
 SIDES = {"idA": b"worker", "idB": b"hub"}  # different names, so a message cannot be reflected
 ROOT = Path(__file__).resolve().parent.parent
-# what a joining machine gets: fixed list, git-tracked files only, so nothing private that lies around gets in
-BUNDLE = ("hub", "adapters", "run-worker.ps1", "run-loop.ps1", "pair.ps1", "requirements.txt")
-ZIP_SHA = "__ZIP_SHA256__"  # the placeholder in join.ps1
+# what a joining machine gets: fixed list, and in it only the files git tracks or bundle-manifest.json lists, so
+# nothing private that lies around gets in
+BUNDLE = ("hub", "adapters", "run-worker.ps1", "run-loop.ps1", "pair.ps1", "requirements.txt", "tools.json")
+MANIFEST = "bundle-manifest.json"  # written by the build of an installed app: {path: SHA-256}
+ZIP_SHA, UV_SHA = "__ZIP_SHA256__", "__UV_SHA256__"  # the placeholders in join.ps1
 MAYBE_TAKEN = ' If the invite window says "paired", another machine used this code.'
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
@@ -34,15 +38,24 @@ def _write(path, data):
         return
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_bytes(data)
+    tmp.unlink(missing_ok=True)  # one left by a cut-short write would keep its own mode
+    # private from the first moment: many of these files are secrets. Windows ignores the mode, _lock does it there.
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+    with os.fdopen(os.open(tmp, flags, 0o600), "wb") as f:
+        f.write(data)
     if path.exists():
         shutil.copy2(path, path.with_name(path.name + ".bak"))
     os.replace(tmp, path)
 
 
 def _lock(directory):
-    """Windows: only the current user may read the folder that holds the token."""
+    """Only the current user may read the folder that holds the token."""
+    warning = f"warning: could not restrict access to {directory}: other accounts of this machine may read it"
     if os.name != "nt":
+        try:
+            os.chmod(directory, 0o700)
+        except OSError:
+            print(warning)
         return
     try:  # by SID: account names are localised and can have accents
         out = subprocess.run(["whoami", "/user", "/fo", "csv", "/nh"], capture_output=True, timeout=10,
@@ -51,7 +64,7 @@ def _lock(directory):
         subprocess.run(["icacls", str(directory), "/inheritance:r", "/grant:r", f"*{sid}:(OI)(CI)F"],
                        capture_output=True, timeout=30, check=True, creationflags=NO_WINDOW)
     except (OSError, TypeError, subprocess.SubprocessError):
-        print(f"warning: could not restrict access to {directory}: other accounts of this machine may read it")
+        print(warning)
 
 
 def _make_cert():
@@ -126,10 +139,41 @@ def host_setup(conf=None, directory=None, tls_only=False, nats_port=NATS_PORT, n
 
 # ---- the hub's side ----
 
+def _listed(root):
+    """-> [(path, bytes)] of the files MANIFEST lists, each checked against its SHA-256."""
+    try:
+        wanted = list(json.loads((root / MANIFEST).read_text(encoding="utf-8")).items())
+    except (OSError, ValueError, AttributeError):
+        sys.exit(f"cannot read {root / MANIFEST}: the installed code is damaged")
+    files = []
+    for name, sha in wanted:
+        parts = PurePosixPath(name).parts
+        if not parts or parts[0] not in BUNDLE or ".." in parts or "\\" in name or ":" in name:
+            sys.exit(f"{MANIFEST} lists {name!r}, which is not part of the package")
+        try:
+            data = (root / name).read_bytes()
+        except OSError:
+            sys.exit(f"{name} is listed in {MANIFEST} but cannot be read")
+        if hashlib.sha256(data).hexdigest() != str(sha).lower():
+            sys.exit(f"{name} does not match {MANIFEST}: the installed code was changed")
+        files.append((name, data))
+    return files
+
+
+def _zip(root, files):
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, "w") as z:
+        for name, data in files:
+            z.writestr(zipfile.ZipInfo.from_file(root / name, name), data, zipfile.ZIP_DEFLATED)
+    return b.getvalue()
+
+
 def bundle(root=None):
-    """-> a zip of the BUNDLE files git tracks, from the working tree with their real times (Python needs them
-    to see that an old .pyc is stale)."""
+    """-> a zip of the BUNDLE files, from the working tree with their real times (Python needs them to see that an
+    old .pyc is stale): those bundle-manifest.json lists, exactly as listed, or without one those git tracks."""
     root = Path(root or ROOT)
+    if (root / MANIFEST).is_file():
+        return _zip(root, _listed(root))
     try:
         out = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--", *BUNDLE], capture_output=True,
                              check=True, timeout=30, creationflags=NO_WINDOW).stdout
@@ -137,16 +181,21 @@ def bundle(root=None):
         sys.exit("git is not installed: invite needs it to pack the code")
     except subprocess.CalledProcessError:
         sys.exit(f"{root} is not a git folder: invite can only pack code that git tracks")
-    b = io.BytesIO()
-    with zipfile.ZipFile(b, "w", zipfile.ZIP_DEFLATED) as z:
-        for name in out.decode().split("\0"):
-            if name:
-                z.write(root / name, name)
-    return b.getvalue()
+    return _zip(root, [(name, (root / name).read_bytes()) for name in out.decode().split("\0") if name])
+
+
+def uv_exe():
+    """The pinned uv.exe that join.ps1 takes from the hub instead of looking for Python; fetched once."""
+    from . import tools
+    try:
+        return tools.ensure("uv", "windows") / "uv.exe"
+    except (tools.ToolError, OSError) as e:
+        sys.exit(f"cannot get uv for the new machine: {e}")
 
 
 def join_files():
-    """-> ({path: bytes} offered during an invite, SHA-256 of join.ps1). join.ps1 carries the zip's SHA-256."""
+    """-> ({path: bytes} offered during an invite, SHA-256 of join.ps1). join.ps1 carries the SHA-256 of the zip
+    and of uv.exe."""
     package = bundle()
     try:
         script = (ROOT / "join.ps1").read_text(encoding="utf-8-sig")  # served without a BOM
@@ -154,8 +203,15 @@ def join_files():
         sys.exit(f"no join.ps1 in {ROOT}")
     if script.count(ZIP_SHA) != 1:
         sys.exit(f"join.ps1 must contain {ZIP_SHA} exactly once")
-    script = script.replace(ZIP_SHA, hashlib.sha256(package).hexdigest().upper()).encode()
-    return {"/join.ps1": script, "/ai-hub.zip": package}, hashlib.sha256(script).hexdigest().upper()
+    files = {"/ai-hub.zip": package}
+    script = script.replace(ZIP_SHA, hashlib.sha256(package).hexdigest().upper())
+    if UV_SHA in script:
+        if script.count(UV_SHA) != 1:
+            sys.exit(f"join.ps1 must contain {UV_SHA} exactly once")
+        files["/uv.exe"] = uv_exe().read_bytes()
+        script = script.replace(UV_SHA, hashlib.sha256(files["/uv.exe"]).hexdigest().upper())
+    files["/join.ps1"] = script.encode()
+    return files, hashlib.sha256(files["/join.ps1"]).hexdigest().upper()
 
 
 def join_line(host, port, code, sha):
@@ -181,11 +237,12 @@ class Invite:
     """One code: in memory only, one success, TRIES exchanges from all machines together."""
 
     def __init__(self, code, token, cert, clock=time.monotonic, ttl=None, grace=GRACE, nats_port=NATS_PORT,
-                 files=None, api_key=None):
+                 files=None, api_key=None, addrs=None, name=None):
         self.code, self.clock, self.grace = code.encode(), clock, grace
         self.files, self.peer = files or {}, None  # downloads; the address of the machine that paired
+        extra = {"api_key": api_key, "addrs": addrs, "name": name}  # only what there is: older hubs send less
         self.answer = json.dumps({"token": token, "cert": cert, "port": nats_port,
-                                  **({"api_key": api_key} if api_key else {})}).encode()
+                                  **{k: v for k, v in extra.items() if v}}).encode()
         self.deadline = clock() + (TTL if ttl is None else ttl)
         self.started = self.failed = 0
         self.used, self.end, self.sessions, self.last_start = False, None, {}, 0.0
@@ -231,6 +288,12 @@ class Invite:
             self.used = True
             return box.encrypt(self.answer)
 
+    def cancel(self):
+        """Close the port now, unless the reply to the machine that got in is still being written."""
+        with self.lock:
+            if not self.used:
+                self.end = self.end or "cancelled"
+
     def over(self):
         """-> why the port must close now, or None."""
         if self.end:
@@ -262,10 +325,23 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/octet-stream")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
-        self.wfile.write(data)
+        view = memoryview(data)  # in pieces: the socket timeout is for one send, and uv.exe is big
+        for at in range(0, len(view), CHUNK):
+            self.wfile.write(view[at:at + CHUNK])
+
+    def _drain(self, n):
+        """Read away a rejected request: Windows resets a connection that is closed with unread data, and the client
+        loses the answer. Bounded in size, and in time by the timeout a silent client gets."""
+        end, left = time.monotonic() + self.timeout, min(n, MAX_DRAIN)
+        with contextlib.suppress(OSError):
+            while left > 0 and (wait := end - time.monotonic()) > 0:
+                self.connection.settimeout(wait)
+                if not (got := self.rfile.read1(left)):
+                    return
+                left -= len(got)
 
     def do_POST(self):
-        inv = self.server.invite
+        inv, n = self.server.invite, 0
         try:
             n = int(self.headers["Content-Length"])
             if not 0 <= n <= MAX_REQUEST:
@@ -288,6 +364,8 @@ class _Handler(BaseHTTPRequestHandler):
             raise
         except Exception:
             self._send(400, {"error": "bad request"})
+            if n > MAX_REQUEST:  # the only answer given before the body was read
+                self._drain(n)
 
     def log_message(self, *a):  # nothing about a pairing goes to a log
         pass
@@ -296,6 +374,11 @@ class _Handler(BaseHTTPRequestHandler):
 class _Server(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = False  # on Windows reuse would let a second program share the port
+
+    def server_bind(self):
+        if os.name == "nt":  # else 0.0.0.0 (the router) shares the port with `invite`, which binds one address
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
 
     def handle_error(self, request, client_address):
         pass
@@ -319,9 +402,32 @@ def wait_invite(srv):
         srv.server_close()
 
 
+def hub_name():
+    """What people call this hub: the name of the hub machine."""
+    try:
+        return json.loads((core.hub_dir() / "worker.json").read_text(encoding="utf-8-sig"))["name"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return socket.gethostname()
+
+
+def new_invite(api_key=None, addrs=None):
+    """A fresh code and everything it hands over -> (code, Invite, SHA-256 of join.ps1 for the join line)."""
+    files, sha = join_files()
+    code = f"{secrets.randbelow(10 ** 8):08d}"
+    try:  # not 4222 in an app that was started with --port-base
+        nats_port = urlsplit(core.hub_record()["url"]).port or NATS_PORT
+    except (OSError, ValueError, KeyError):
+        nats_port = NATS_PORT
+    return code, Invite(code, core._token(), (core.hub_dir() / "hub-cert.pem").read_text(), files=files,
+                        api_key=api_key, addrs=core.addresses() if addrs is None else addrs, name=hub_name(),
+                        nats_port=nats_port), sha
+
+
 def invite(host=None, port=PAIR_PORT, give_api_key=False):
     """The `invite` command, on the hub machine only: make a code and wait for one machine to use it."""
     directory = core.hub_dir()
+    if core.read("host.json").get("retired"):
+        sys.exit("this machine is not the host of the hub any more: invite from the machine that took over")
     if not (directory / "hub-key.pem").is_file():
         sys.exit(f"this is not the hub machine: no {directory / 'hub-key.pem'} (run host-setup on the hub)")
     host = host or core.lan_ip()
@@ -336,9 +442,7 @@ def invite(host=None, port=PAIR_PORT, give_api_key=False):
             pass
         if not api_key:
             sys.exit(f"router key file missing or empty: {key_file}")
-    files, sha = join_files()
-    code = f"{secrets.randbelow(10 ** 8):08d}"
-    inv = Invite(code, core._token(), (directory / "hub-cert.pem").read_text(), files=files, api_key=api_key)
+    code, inv, sha = new_invite(api_key)
     try:
         srv = open_invite(inv, host, port)
     except OSError as e:
@@ -382,18 +486,20 @@ def _post(conn, path, obj):
     return r.status, json.loads(r.read(65536))
 
 
-def pair(host=None, port=PAIR_PORT, code=None, ask=input):
-    """The `pair` command. Writes nothing unless the other side proved that it knows the code."""
+def join(code, host=None, port=PAIR_PORT, replace=lambda: False):
+    """The new machine's side of pairing -> {"hub": its name or address, "ip", "router_key": whether one was saved}.
+    Raises core.HubError. Writes nothing unless the other side proved that it knows the code, and asks replace()
+    before this machine leaves another hub."""
     token_file, saved = core.token_path(), core.hub_dir() / "hub.json"
-    code = re.sub(r"[\s-]", "", code or ask("Pairing code shown by invite.ps1: "))
+    code = re.sub(r"[\s-]", "", code)
     if not re.fullmatch(r"[0-9]{8}", code):
-        sys.exit("the code is 8 digits: nothing changed")
+        raise core.HubError("refused", "the code is 8 digits: nothing changed")
     name = host or core.HUB_NAME
     hint = (f"cannot reach the hub at {name}:{port}. Is invite.ps1 running on the hub? "
             "Otherwise run: .\\pair.ps1 -HubHost <IP of the hub machine>." + MAYBE_TAKEN)
     ip = _resolve(name)
     if not ip:
-        sys.exit(hint)
+        raise core.HubError("not_found", hint)
     conn = http.client.HTTPConnection(ip, port, timeout=5)
     side = SPAKE2_A(code.encode(), **SIDES)
     try:
@@ -403,13 +509,14 @@ def pair(host=None, port=PAIR_PORT, code=None, ask=input):
             box = Fernet(_fernet_key(side.finish(base64.b64decode(reply["msg"]))))
             status, reply = _post(conn, "/pair/finish", {"id": reply["id"], "proof": box.encrypt(b"pair").decode()})
     except OSError:
-        sys.exit(hint)
+        raise core.HubError("not_found", hint)
     except Exception:
-        sys.exit("unexpected answer from the hub: nothing changed")
+        raise core.HubError("bad_answer", "unexpected answer from the hub: nothing changed")
     finally:
         conn.close()
     if status != 200:
-        sys.exit("refused: wrong code, or the code is used up or expired: nothing changed." + MAYBE_TAKEN)
+        raise core.HubError("refused", "refused: wrong code, or the code is used up or expired: nothing changed."
+                            + MAYBE_TAKEN)
     try:  # only a side that knows the code can produce this
         got = json.loads(box.decrypt(reply["data"].encode()))
         token, cert, nats_port = got["token"], got["cert"], int(got["port"])
@@ -417,28 +524,44 @@ def pair(host=None, port=PAIR_PORT, code=None, ask=input):
         api_key = got.get("api_key")  # hubs that do not send one stay fine
         assert token and isinstance(token, str) and isinstance(api_key or "", str)
     except Exception:
-        sys.exit("the machine that answered does not know the code: nothing changed")
+        raise core.HubError("bad_answer", "the machine that answered does not know the code: nothing changed")
     cert_file = core.hub_dir() / "hub-cert.pem"
     # another hub = neither its token nor its certificate; the same hub again is not worth a question
     if (token_file.exists() and token_file.read_text(encoding="utf-8-sig").strip() != token
             and not (cert_file.exists() and cert_file.read_text(encoding="utf-8-sig").split() == cert.split())):
-        try:
-            yes = ask("This machine belongs to another hub. Move it to this one? [y/N] ").strip().lower()
-        except EOFError:
-            yes = ""
-        if yes not in ("y", "yes"):
-            sys.exit("nothing changed")
+        if not replace():
+            raise core.HubError("other_hub", "nothing changed")
     core.hub_dir().mkdir(parents=True, exist_ok=True)
     _lock(core.hub_dir())
     _write(token_file, token.encode())
     _write(cert_file, cert.encode())
     if api_key:
         _write(core.hub_dir() / "router-key.txt", api_key.encode())
-        print(f"the router key was saved in {core.hub_dir() / 'router-key.txt'}")
     # the hub's name, so a moved hub is found again; the address for networks where the name does not resolve
-    url = f"tls://{core.HUB_NAME}:{nats_port}"
-    _write(saved, json.dumps({"url": url, "ip": ip}).encode())  # last: it switches the machine over
-    print(f"paired with the hub at {ip}")
+    record = {"url": f"tls://{core.HUB_NAME}:{nats_port}", "ip": ip}
+    if addrs := core._hosts(got.get("addrs")):  # and the hub's other addresses, to reach it from outside
+        from . import identity
+        record.update(hub_id=identity.hub_id(), addrs=addrs)
+    _write(saved, json.dumps(record).encode())  # last: it switches the machine over
+    hub = got.get("name") if isinstance(got.get("name"), str) else None
+    return {"hub": hub or ip, "ip": ip, "router_key": bool(api_key)}
+
+
+def pair(host=None, port=PAIR_PORT, code=None, ask=input):
+    """The `pair` command."""
+    def replace():
+        try:
+            yes = ask("This machine belongs to another hub. Move it to this one? [y/N] ").strip().lower()
+        except EOFError:
+            yes = ""
+        return yes in ("y", "yes")
+    try:
+        got = join(code or ask("Pairing code shown by invite.ps1: "), host, port, replace)
+    except core.HubError as e:
+        sys.exit(str(e))
+    if got["router_key"]:
+        print(f"the router key was saved in {core.hub_dir() / 'router-key.txt'}")
+    print(f"paired with the hub at {got['ip']}")
     if os.environ.get("AI_HUB_URL"):
         print("AI_HUB_URL is set on this machine and still wins over the pairing. To remove it:\n"
               "  [Environment]::SetEnvironmentVariable('AI_HUB_URL', $null, 'User'); Remove-Item Env:AI_HUB_URL")

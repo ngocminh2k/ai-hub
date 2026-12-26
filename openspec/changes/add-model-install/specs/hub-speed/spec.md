@@ -6,6 +6,8 @@ Bỏ những khoảng chờ do chính hub tạo ra, để thời gian người d
 
 Số đo trước khi sửa, ngày 2026-12-26, trên máy chủ thật: danh sách model 943 ms; hỏi kết quả job 10 ms, và 61 ms khi 10 yêu cầu cùng lúc; worker nhìn hàng đợi mỗi giây một lần; chờ cố ý 1 tới 4 giây trước khi nạp model.
 
+Các mức thời gian qua LAN được đo tay trên hai máy thật và ghi lại; test tự động chỉ kiểm hành vi và đo trên một máy.
+
 ## ADDED Requirements
 
 ### Requirement: Việc được nhận ngay
@@ -48,3 +50,7 @@ Danh sách model và kết quả job SHALL trả lời nhanh khi hub đang chạ
 #### Scenario: NATS khởi động lại
 - **WHEN** NATS dừng rồi chạy lại
 - **THEN** router tự nối lại, và trong lúc đứt nó trả 503 trong vòng 6 giây chứ không treo
+
+#### Scenario: Hàng đợi của máy chết giữa việc
+- **WHEN** máy chết khi đang chạy một việc của model cài qua hub, rồi bật lại
+- **THEN** việc được chạy lại trong vòng 2 phút sau khi máy sẵn sàng, không phải sau một giờ

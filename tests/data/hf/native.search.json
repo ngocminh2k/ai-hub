@@ -1,0 +1,46 @@
+{
+ "url": "/api/models?filter=base_model:quantized:Qwen/Qwen3-8B&filter=gguf&sort=downloads&limit=10",
+ "note": "fetched 2026-12-27, ids only",
+ "body": [
+  {
+   "id": "Qwen/Qwen3-8B-GGUF",
+   "private": false
+  },
+  {
+   "id": "unsloth/Qwen3-8B-GGUF",
+   "private": false
+  },
+  {
+   "id": "bartowski/Qwen_Qwen3-8B-GGUF",
+   "private": false
+  },
+  {
+   "id": "lmstudio-community/Qwen3-8B-GGUF",
+   "private": false
+  },
+  {
+   "id": "MaziyarPanahi/Qwen3-8B-GGUF",
+   "private": false
+  },
+  {
+   "id": "Xylolabs/Qwen3-8B-GGUF",
+   "private": false
+  },
+  {
+   "id": "Aldaris/Qwen3-8B-Q4_K_M-GGUF",
+   "private": false
+  },
+  {
+   "id": "unsloth/Qwen3-8B-128K-GGUF",
+   "private": false
+  },
+  {
+   "id": "mr-andrey-isachenko/Tenet-8B-Qwen3-Unslop-v2",
+   "private": false
+  },
+  {
+   "id": "mr-andrey-isachenko/Tenet-Qwen3-8B-Abliterated-Unslop-v2-GGUF",
+   "private": false
+  }
+ ]
+}

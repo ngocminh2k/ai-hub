@@ -1,0 +1,86 @@
+{
+ "repo": "openai/whisper-large-v3-turbo",
+ "commit": "41f01f3fe87f28c78e2fbf8b568835947dd65ed9",
+ "note": "public answer of /api/models/openai/whisper-large-v3-turbo/revision/main?blobs=true, fetched 2026-12-27 without a token; unused fields removed",
+ "body": {
+  "id": "openai/whisper-large-v3-turbo",
+  "author": "openai",
+  "sha": "41f01f3fe87f28c78e2fbf8b568835947dd65ed9",
+  "private": false,
+  "gated": false,
+  "pipeline_tag": "automatic-speech-recognition",
+  "library_name": "transformers",
+  "tags": [
+   "base_model:openai/whisper-large-v3",
+   "base_model:finetune:openai/whisper-large-v3",
+   "license:mit"
+  ],
+  "config": {
+   "architectures": [
+    "WhisperForConditionalGeneration"
+   ],
+   "model_type": "whisper"
+  },
+  "cardData": {
+   "license": "mit"
+  },
+  "siblings": [
+   {
+    "rfilename": ".gitattributes",
+    "size": 1519
+   },
+   {
+    "rfilename": "README.md",
+    "size": 21196
+   },
+   {
+    "rfilename": "added_tokens.json",
+    "size": 34648
+   },
+   {
+    "rfilename": "config.json",
+    "size": 1256
+   },
+   {
+    "rfilename": "generation_config.json",
+    "size": 3772
+   },
+   {
+    "rfilename": "merges.txt",
+    "size": 493869
+   },
+   {
+    "rfilename": "model.safetensors",
+    "size": 1617824864,
+    "lfs": {
+     "sha256": "542566a422ae4f3fd23f1ba11add198fca01bbf82e66e6a2857b3f608b1eb9d1",
+     "size": 1617824864
+    }
+   },
+   {
+    "rfilename": "normalizer.json",
+    "size": 52666
+   },
+   {
+    "rfilename": "preprocessor_config.json",
+    "size": 340
+   },
+   {
+    "rfilename": "special_tokens_map.json",
+    "size": 2186
+   },
+   {
+    "rfilename": "tokenizer.json",
+    "size": 2710337
+   },
+   {
+    "rfilename": "tokenizer_config.json",
+    "size": 282843
+   },
+   {
+    "rfilename": "vocab.json",
+    "size": 1036558
+   }
+  ]
+ }
+}

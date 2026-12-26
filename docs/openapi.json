@@ -158,6 +158,535 @@
     }
    }
   },
+  "/v1/hub": {
+   "get": {
+    "tags": [
+     "Chung"
+    ],
+    "operationId": "getHub",
+    "summary": "Đây là hub nào",
+    "security": [],
+    "responses": {
+     "200": {
+      "description": "Hub",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "hub_id": {
+           "type": [
+            "string",
+            "null"
+           ],
+           "description": "16 ký tự hex, từ chứng chỉ của hub"
+          },
+          "name": {
+           "type": "string"
+          },
+          "version": {
+           "type": "string"
+          },
+          "epoch": {
+           "type": "integer",
+           "description": "Số lần thay máy chủ; 0 khi máy trả lời không phải máy chủ hoặc hub chưa ghi"
+          },
+          "host_id": {
+           "type": "string",
+           "description": "machine_id của máy chủ, hoặc rỗng"
+          }
+         }
+        },
+        "example": {
+         "hub_id": "9a1f03c4d5e6b7a8",
+         "name": "PC-A",
+         "version": "1.0.0",
+         "epoch": 1,
+         "host_id": "3f9c2b7a1d4e4f8a9b0c1d2e3f405162"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "Địa chỉ gọi không thuộc máy chủ, LAN hay Tailscale (reason not_local_network)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/machines": {
+   "get": {
+    "tags": [
+     "Chung"
+    ],
+    "operationId": "listMachines",
+    "summary": "Mọi máy đã ghép, kể cả máy chưa có model",
+    "responses": {
+     "200": {
+      "description": "Danh sách",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "machines": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/Machine"
+           }
+          }
+         }
+        },
+        "example": {
+         "machines": [
+          {
+           "id": "3f9c2b7a1d4e4f8a9b0c1d2e3f405162",
+           "name": "PC-A",
+           "os": "windows",
+           "online": true,
+           "age": 3.1,
+           "version": "1.0.0",
+           "gpu": {
+            "name": "NVIDIA GeForce RTX 4080",
+            "type": "cuda",
+            "total_mb": 16376,
+            "free_mb": 4100
+           },
+           "ram_mb": 32600,
+           "disk_free_mb": 210000,
+           "accept_installs": true,
+           "via": "lan",
+           "duplicate_id": false
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Sai hoặc thiếu key của router",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "Địa chỉ gọi không thuộc máy chủ, LAN hay Tailscale (reason not_local_network)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Hub không trả lời (reason hub_unreachable)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/admin/machines/{id}": {
+   "patch": {
+    "tags": [
+     "Chung"
+    ],
+    "operationId": "changeMachine",
+    "summary": "Đổi tên máy, bật tắt việc nhận lệnh cài; lưu trên chính máy đó",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "id trong /v1/machines",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "minProperties": 1,
+        "properties": {
+         "name": {
+          "type": "string",
+          "maxLength": 40
+         },
+         "accept_installs": {
+          "type": "boolean"
+         }
+        }
+       },
+       "example": {
+        "name": "Máy phòng khách"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Máy sau khi đổi",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Machine"
+        },
+        "example": {
+         "id": "3f9c2b7a1d4e4f8a9b0c1d2e3f405162",
+         "name": "Máy phòng khách",
+         "os": "windows",
+         "online": true,
+         "age": 3.1,
+         "version": "1.0.0",
+         "gpu": {
+          "name": "NVIDIA GeForce RTX 4080",
+          "type": "cuda",
+          "total_mb": 16376,
+          "free_mb": 4100
+         },
+         "ram_mb": 32600,
+         "disk_free_mb": 210000,
+         "accept_installs": true,
+         "via": "lan",
+         "duplicate_id": false
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Sai hoặc thiếu key của router",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "Địa chỉ gọi không thuộc máy chủ, LAN hay Tailscale (reason not_local_network)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "no_such_machine",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "duplicate_machine: hai máy trùng mã",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "bad_name (rỗng, quá 40 ký tự, có ký tự điều khiển) hoặc bad_request",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "500": {
+      "description": "not_writable: máy đó không ghi được thay đổi",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "machine_offline hoặc hub_unreachable",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/admin/invite": {
+   "post": {
+    "tags": [
+     "Chung"
+    ],
+    "operationId": "openInvite",
+    "summary": "Mời một máy mới; đang có mã còn sống thì trả lại chính mã đó",
+    "responses": {
+     "201": {
+      "description": "Lời mời đang mở",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "status": {
+           "type": "string",
+           "enum": [
+            "waiting",
+            "paired",
+            "expired",
+            "exhausted",
+            "cancelled"
+           ]
+          },
+          "expires_at": {
+           "type": "string",
+           "format": "date-time"
+          },
+          "addrs": {
+           "type": "array",
+           "items": {
+            "type": "string"
+           },
+           "description": "Địa chỉ của hub để gõ tay ở máy mới"
+          },
+          "code": {
+           "type": "string",
+           "description": "8 chữ số, chỉ có khi waiting"
+          },
+          "command": {
+           "type": "string",
+           "description": "Dòng lệnh dán ở máy Windows mới, chỉ có khi waiting"
+          },
+          "peer": {
+           "type": "string",
+           "description": "Địa chỉ của máy đã ghép, chỉ có khi paired"
+          }
+         }
+        },
+        "example": {
+         "status": "waiting",
+         "expires_at": "2027-01-01T10:10:00Z",
+         "addrs": [
+          "192.168.1.30"
+         ],
+         "code": "12345678",
+         "command": "powershell -NoProfile ..."
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "pair_port_in_use: cổng 8132 đang bị giữ; not_host: máy này không phải máy chủ",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "500": {
+      "description": "error: không đóng gói được code để gửi cho máy mới",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "lan_disabled: hub chỉ nghe trên chính máy chủ; no_lan_address: máy chủ không có địa chỉ mạng",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Sai hoặc thiếu key của router (reason bad_key)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "Địa chỉ gọi không thuộc máy chủ, LAN hay Tailscale (reason not_local_network)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   },
+   "get": {
+    "tags": [
+     "Chung"
+    ],
+    "operationId": "getInvite",
+    "summary": "Lời mời gần nhất đang ở đâu",
+    "responses": {
+     "200": {
+      "description": "Lời mời",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "status": {
+           "type": "string",
+           "enum": [
+            "waiting",
+            "paired",
+            "expired",
+            "exhausted",
+            "cancelled"
+           ]
+          },
+          "expires_at": {
+           "type": "string",
+           "format": "date-time"
+          },
+          "addrs": {
+           "type": "array",
+           "items": {
+            "type": "string"
+           },
+           "description": "Địa chỉ của hub để gõ tay ở máy mới"
+          },
+          "code": {
+           "type": "string",
+           "description": "8 chữ số, chỉ có khi waiting"
+          },
+          "command": {
+           "type": "string",
+           "description": "Dòng lệnh dán ở máy Windows mới, chỉ có khi waiting"
+          },
+          "peer": {
+           "type": "string",
+           "description": "Địa chỉ của máy đã ghép, chỉ có khi paired"
+          }
+         }
+        },
+        "example": {
+         "status": "waiting",
+         "expires_at": "2027-01-01T10:10:00Z",
+         "addrs": [
+          "192.168.1.30"
+         ],
+         "code": "12345678",
+         "command": "powershell -NoProfile ..."
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "no_invite: chưa mời lần nào",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Sai hoặc thiếu key của router (reason bad_key)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "Địa chỉ gọi không thuộc máy chủ, LAN hay Tailscale (reason not_local_network)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   },
+   "delete": {
+    "tags": [
+     "Chung"
+    ],
+    "operationId": "cancelInvite",
+    "summary": "Huỷ lời mời và đóng cổng 8132",
+    "responses": {
+     "204": {
+      "description": "Đã đóng"
+     },
+     "401": {
+      "description": "Sai hoặc thiếu key của router (reason bad_key)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "Địa chỉ gọi không thuộc máy chủ, LAN hay Tailscale (reason not_local_network)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/v1/chat/completions": {
    "post": {
     "tags": [
@@ -2414,6 +2943,18 @@
     ],
     "operationId": "createJob",
     "summary": "Tạo job cho một model chạy trong LAN",
+    "parameters": [
+     {
+      "name": "X-AI-Client",
+      "in": "header",
+      "required": false,
+      "description": "Tên của chương trình gọi, để chia lượt. Không có hoặc không hợp lệ thì chia theo địa chỉ máy gọi",
+      "schema": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9._-]{1,64}$"
+      }
+     }
+    ],
     "requestBody": {
      "required": true,
      "content": {
@@ -2444,6 +2985,12 @@
          "input": {
           "type": "object",
           "description": "Tuỳ chọn của model. clap-mood: labels, template. moss-music: prompt (bắt buộc), max_new_tokens. d3: thân của /v1/systemone. Mọi model nhạc: audio_b64 thay cho file"
+         },
+         "deadline_seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 86400,
+          "description": "Chưa bắt đầu sau ngần ấy giây thì bỏ: failed với reason=expired"
          }
         },
         "required": [
@@ -2473,13 +3020,26 @@
         },
         "example": {
          "id": "db355835744b4828acc26d4fa7ac908f",
-         "status": "queued"
+         "status": "queued",
+         "state": "waiting",
+         "ahead": 2,
+         "wait_seconds": 8.4
         }
        }
       }
      },
      "401": {
       "description": "Sai hoặc thiếu key của router",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "deadline_seconds không dùng được: model còn một máy bản cũ (not_supported)",
       "content": {
        "application/json": {
         "schema": {
@@ -2519,7 +3079,7 @@
       }
      },
      "429": {
-      "description": "Đang bận, thử lại sau",
+      "description": "Đang bận, thử lại sau. reason: caller_full (chương trình này đã có 10 việc chờ), line_full (model đã có 100 việc chờ)",
       "content": {
        "application/json": {
         "schema": {
@@ -2613,6 +3173,181 @@
       }
      }
     }
+   },
+   "delete": {
+    "tags": [
+     "Model trong LAN",
+     "D3"
+    ],
+    "operationId": "cancelJob",
+    "summary": "Huỷ một job đang chờ",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "id của job",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Đã huỷ, không bao giờ chạy",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Job"
+        },
+        "example": {
+         "id": "db355835744b4828acc26d4fa7ac908f",
+         "status": "failed",
+         "error": "cancelled before it started",
+         "reason": "cancelled"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Sai hoặc thiếu key của router",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "Không tìm thấy",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "Không huỷ được. reason: already_running, already_done, not_supported (job ở hàng của máy bản cũ)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Dịch vụ hoặc máy chạy model không sẵn sàng",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/queue": {
+   "get": {
+    "tags": [
+     "Model trong LAN",
+     "D3"
+    ],
+    "operationId": "listQueue",
+    "summary": "Những việc đang chạy và đang chờ, không kèm nội dung",
+    "responses": {
+     "200": {
+      "description": "Việc đang chạy trước, rồi theo thứ tự sẽ chạy",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "data"
+         ],
+         "properties": {
+          "data": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "properties": {
+             "id": {
+              "type": "string"
+             },
+             "model": {
+              "type": "string"
+             },
+             "machine": {
+              "type": [
+               "string",
+               "null"
+              ],
+              "description": "Tên máy đang chạy hoặc sẽ chạy; null: chưa máy nào nhận"
+             },
+             "caller": {
+              "type": "string",
+              "description": "X-AI-Client, hoặc địa chỉ máy gọi"
+             },
+             "state": {
+              "type": "string",
+              "enum": [
+               "waiting",
+               "running"
+              ]
+             },
+             "ahead": {
+              "type": "integer",
+              "description": "Số việc đứng trước của cùng model"
+             },
+             "wait_seconds": {
+              "type": [
+               "number",
+               "null"
+              ],
+              "description": "Ước tính; null: chưa đo được"
+             },
+             "seconds": {
+              "type": "number",
+              "description": "Đã chạy hoặc đã chờ bao lâu"
+             },
+             "cancellable": {
+              "type": "boolean",
+              "description": "Huỷ được bằng DELETE /v1/jobs/{id}"
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Sai hoặc thiếu key của router",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Dịch vụ hoặc máy chạy model không sẵn sàng",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
    }
   },
   "/v1/systemone": {
@@ -2624,6 +3359,18 @@
     "summary": "Hỏi D3 về một nội dung, nhận xác suất; không cần key",
     "security": [],
     "description": "Yêu cầu đầu tiên sau 10 phút không dùng phải chờ D3 bật lại, 30 giây tới 2 phút.",
+    "parameters": [
+     {
+      "name": "X-AI-Client",
+      "in": "header",
+      "required": false,
+      "description": "Tên của chương trình gọi, để chia lượt. Không có hoặc không hợp lệ thì chia theo địa chỉ máy gọi",
+      "schema": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9._-]{1,64}$"
+      }
+     }
+    ],
     "requestBody": {
      "required": true,
      "content": {
@@ -2709,6 +3456,14 @@
     },
     "responses": {
      "200": {
+      "headers": {
+       "X-AI-Machine": {
+        "description": "Mã máy đã chạy D3; máy bản cũ không có",
+        "schema": {
+         "type": "string"
+        }
+       }
+      },
       "description": "Câu trả lời theo tên câu hỏi",
       "content": {
        "application/json": {
@@ -2824,6 +3579,14 @@
        },
        "code": {
         "description": "Số hoặc chuỗi"
+       },
+       "reason": {
+        "type": "string",
+        "description": "Mã lỗi ngắn; chỉ ở /v1/machines, /v1/admin/... và lỗi 403"
+       },
+       "details": {
+        "type": "object",
+        "description": "Đi cùng reason"
        }
       },
       "required": [
@@ -2872,6 +3635,17 @@
        ]
       },
       "description": "Nguồn offline thì model của nó không có trong data"
+     },
+     "not_installed": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "enum": [
+        "9router",
+        "muse-studio"
+       ]
+      },
+      "description": "Nguồn chưa bao giờ trả lời hub này: coi là chưa cài, không phải lỗi"
      }
     },
     "required": [
@@ -2950,9 +3724,20 @@
          ],
          "description": "cuda hoặc cpu"
         },
+        "vram_mb": {
+         "type": [
+          "integer",
+          "null"
+         ],
+         "description": "Số MB model cần khi nạp; null: model không khai"
+        },
         "reason": {
          "type": "string",
          "description": "Chỉ có khi state là offline: no_heartbeat (máy ngừng báo) hoặc stopped (model không chạy)"
+        },
+        "machine_id": {
+         "type": "string",
+         "description": "id trong /v1/machines; máy bản cũ không có"
         }
        }
       },
@@ -3129,6 +3914,32 @@
       ],
       "description": "queued: đang chờ hoặc đang chạy"
      },
+     "state": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "enum": [
+       "waiting",
+       "running",
+       null
+      ],
+      "description": "Có khi queued. null: model còn một máy bản cũ"
+     },
+     "ahead": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "description": "Có khi queued: số việc đứng trước, tính cả việc đang chạy"
+     },
+     "wait_seconds": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "description": "Có khi queued: ước tính số giây còn chờ. null: chưa đo được"
+     },
      "result": {
       "type": "object",
       "description": "Có khi completed; nội dung tuỳ model"
@@ -3137,6 +3948,10 @@
       "type": "string",
       "description": "Có khi failed"
      },
+     "reason": {
+      "type": "string",
+      "description": "Có khi failed mà lỗi không phải do model: cancelled, expired, machine_lost, lost"
+     },
      "machine": {
       "type": "string",
       "description": "Máy đã chạy"
@@ -3144,6 +3959,10 @@
      "seconds": {
       "type": "number",
       "description": "Gồm cả lúc nạp model, không gồm lúc xếp hàng"
+     },
+     "machine_id": {
+      "type": "string",
+      "description": "id của máy đã chạy, như header X-AI-Machine"
      }
     },
     "required": [
@@ -3217,6 +4036,87 @@
      "model",
      "answers"
     ]
+   },
+   "Machine": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "description": "32 ký tự hex, không đổi khi đổi tên"
+     },
+     "name": {
+      "type": "string"
+     },
+     "os": {
+      "type": "string",
+      "enum": [
+       "windows",
+       "macos",
+       "linux"
+      ]
+     },
+     "online": {
+      "type": "boolean"
+     },
+     "age": {
+      "type": "number",
+      "description": "Số giây từ lần báo gần nhất"
+     },
+     "version": {
+      "type": "string"
+     },
+     "gpu": {
+      "type": [
+       "object",
+       "null"
+      ],
+      "description": "null: không có GPU dùng được",
+      "properties": {
+       "name": {
+        "type": "string"
+       },
+       "type": {
+        "type": "string",
+        "enum": [
+         "cuda",
+         "metal"
+        ]
+       },
+       "total_mb": {
+        "type": "integer"
+       },
+       "free_mb": {
+        "type": "integer"
+       }
+      }
+     },
+     "ram_mb": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "disk_free_mb": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "accept_installs": {
+      "type": "boolean"
+     },
+     "via": {
+      "type": "string",
+      "enum": [
+       "lan",
+       "tailscale"
+      ]
+     },
+     "duplicate_id": {
+      "type": "boolean",
+      "description": "Hai máy đang chạy với cùng một id"
+     }
+    }
    }
   }
  }

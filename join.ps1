@@ -2,6 +2,7 @@
 # Needs no administrator rights. Nothing installed is touched before the hub has accepted this PC. ASCII only (PowerShell 5.1).
 param([string]$Hub, [string]$Code, [int]$Port = 8132, [string]$Dir = "$env:USERPROFILE\ai-hub")
 $ZipHash = '__ZIP_SHA256__'  # filled in by the hub
+$UvHash = '__UV_SHA256__'  # uv makes the Python environment: this PC needs no Python of its own
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $env:PYTHONUTF8 = '1'  # a user name with accents must not crash pip when its output is captured
@@ -10,25 +11,22 @@ function Step([string]$Text) { Write-Host "==> $Text" -ForegroundColor Cyan }
 function Stop-Join([string]$Text) { Write-Host "STOPPED: $Text" -ForegroundColor Red; exit 1 }
 trap { Stop-Join "$_ (paste the line again; if the code is used up, make a new line with invite.ps1)" }
 
-function Find-Python {
-    $probe = 'import sys; sys.exit(sys.version_info < (3, 11))'  # answers by exit code only: a printed path breaks on accents
-    $list = @(Get-Command python -All -ErrorAction SilentlyContinue | ForEach-Object Source) +
-            @(Get-ItemProperty HKCU:\Software\Python\PythonCore\*\InstallPath, HKLM:\Software\Python\PythonCore\*\InstallPath -ErrorAction SilentlyContinue | ForEach-Object ExecutablePath)
-    foreach ($p in $list) {
-        if ($p) { try { & $p -I -c $probe 2>$null; if ($LASTEXITCODE -eq 0) { return $p } } catch { } }  # the Store stub ends up here
-    }
-}
 function Get-Worker {  # the workers running from this folder
     Get-CimInstance Win32_Process -Filter "Name='python.exe'" | Where-Object { $_.ExecutablePath -eq $py -and $_.CommandLine -match 'hub\.worker' }
 }
-function Test-Venv {  # an interrupted creation leaves a python.exe without pip
-    if (Test-Path -LiteralPath $py) { try { & $py -c 'import pip' 2>$null; return $LASTEXITCODE -eq 0 } catch { } }
+function Test-Venv {  # an interrupted creation, or a Python that has been removed since, leaves one that does not run
+    if (Test-Path -LiteralPath $py) { try { & $py -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>$null; return $LASTEXITCODE -eq 0 } catch { } }
     return $false
+}
+function Get-FromHub([string]$Name, [string]$Hash) {  # only the bytes the line of the hub promised
+    $data = [byte[]](New-Object Net.WebClient).DownloadData("http://${Hub}:$Port/$Name")
+    if ((Get-FileHash -InputStream (New-Object IO.MemoryStream(, $data))).Hash -ne $Hash) { Stop-Join 'wrong file from the hub: nothing was changed' }
+    return , $data
 }
 
 # ---- is this the right PC, window and folder?
 if ($Hub -notmatch '^[\w.-]+$' -or $Code -notmatch '^\d{8}$') { Stop-Join 'paste the whole line that invite.ps1 printed' }
-if (Test-Path -LiteralPath "$env:USERPROFILE\.nats-lan\hub-key.pem") { Stop-Join 'this PC is the hub itself' }
+if (Test-Path -LiteralPath "$(if ($env:AI_HUB_DIR) { $env:AI_HUB_DIR } else { "$env:USERPROFILE\.nats-lan" })\hub-key.pem") { Stop-Join 'this PC is the hub itself' }
 if (Test-Path -LiteralPath "$Dir\.git") { Stop-Join "$Dir is a git folder: update it with git" }
 if (Test-Path -LiteralPath $Dir) {
     $other = Get-ChildItem -LiteralPath $Dir -Force | Where-Object Name -notmatch '^(_new|\.venv|_backup-.*)$'
@@ -48,8 +46,8 @@ if ($signedIn -and $signedIn -ne $me.Name -and ([Security.Principal.WindowsPrinc
 
 # ---- code, Python, libraries: all beside what is installed
 Step 'getting the code from the hub'
-$bytes = [byte[]](New-Object Net.WebClient).DownloadData("http://${Hub}:$Port/ai-hub.zip")
-if ((Get-FileHash -InputStream (New-Object IO.MemoryStream(, $bytes))).Hash -ne $ZipHash) { Stop-Join 'wrong file from the hub: nothing was changed' }
+$bytes = Get-FromHub 'ai-hub.zip' $ZipHash
+$uvBytes = Get-FromHub 'uv.exe' $UvHash
 $new = "$Dir\_new"
 if (Test-Path -LiteralPath $new) { Remove-Item -LiteralPath $new -Recurse -Force }
 [void][IO.Directory]::CreateDirectory($new)
@@ -57,23 +55,17 @@ Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
 [IO.Compression.ZipFileExtensions]::ExtractToDirectory((New-Object IO.Compression.ZipArchive((New-Object IO.MemoryStream(, $bytes)))), $new)
 Set-Location -LiteralPath $new  # Python also imports from the current folder
 
+$uv = "$new\uv.exe"  # moves into $Dir with the code
+[IO.File]::WriteAllBytes($uv, $uvBytes)
+
 $py = "$Dir\.venv\Scripts\python.exe"
 if (-not (Test-Venv)) {
-    $base = Find-Python
-    if (-not $base) {
-        $byHand = 'install Python 3.13 from https://www.python.org/downloads/ and paste the line again'
-        if (-not (Get-Command winget -ErrorAction SilentlyContinue)) { Stop-Join $byHand }
-        Step 'installing Python 3.13 for this user'
-        winget install -e --id Python.Python.3.13 --scope user --source winget --silent --accept-package-agreements --accept-source-agreements --disable-interactivity
-        $base = Find-Python  # through the registry: PATH in this window is still the old one
-        if (-not $base) { Stop-Join $byHand }
-    }
-    Step 'making the Python environment'
-    & $base -m venv "$Dir\.venv"
-    if (-not (Test-Venv)) { Stop-Join "could not make $Dir\.venv with $base" }
+    Step 'making the Python environment (Python is downloaded if this PC has none)'
+    & $uv venv -q --python 3.13 --allow-existing "$Dir\.venv"
+    if (-not (Test-Venv)) { Stop-Join "could not make $Dir\.venv (internet is needed the first time). Paste the line again" }
 }
 Step 'installing the libraries'
-& $py -m pip install -q --disable-pip-version-check -r requirements.txt
+& $uv pip install -q --python $py --no-build -r requirements.txt
 if ($LASTEXITCODE) { Stop-Join 'the libraries could not be installed (internet is needed the first time). Paste the line again' }
 
 Step 'pairing with the hub'
@@ -134,18 +126,19 @@ if ($tasks) {
 elseif (Get-Worker) {  # run by hand: a task beside it would put two workers on one GPU
     Write-Host 'a worker started by hand is still running the old code: close its window and paste the line again'
 }
-elseif ($models = & $py -c 'from hub import worker; print(*worker.installed())') {
-    Step "starting a worker for: $models"
-    $action = New-ScheduledTaskAction -Execute powershell.exe -WorkingDirectory $Dir -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$Dir\run-worker.ps1`" -Adapters auto"
+else {  # with no model too: the hub then shows this PC and can install one on it
+    Step 'starting a worker'
+    $action = New-ScheduledTaskAction -Execute powershell.exe -WorkingDirectory $Dir -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$Dir\run-worker.ps1`""
     $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit 0 -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RestartCount 5 -RestartInterval (New-TimeSpan -Minutes 1)
     [void](Register-ScheduledTask AIHub-Worker -Force -Action $action -Settings $settings -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $me.Name) -ErrorAction Stop)
     Start-ScheduledTask AIHub-Worker -ErrorAction Stop
+    $started = $true
 }
 
 Step 'checking'
-if ($tasks -or $models) { & $py -m hub check --machine $machine } else { & $py -m hub check }
+if ($tasks -or $started) { & $py -m hub check --machine $machine } else { & $py -m hub check }
 if ($LASTEXITCODE) { Stop-Join "this PC is paired, but see the problem above. To check again:`n  cd `"$Dir`"`n  .\.venv\Scripts\python -m hub check" }
-$key = "$env:USERPROFILE\.nats-lan\router-key.txt"
+$key = "$(if ($env:AI_HUB_DIR) { $env:AI_HUB_DIR } else { "$env:USERPROFILE\.nats-lan" })\router-key.txt"
 if (Test-Path -LiteralPath $key) { Write-Host "API key: in $key" } else { Write-Host 'API key: not handed over. Ask the owner of the hub (invite.ps1 -GiveApiKey hands it over)' }
 Write-Host 'This PC has joined the hub.' -ForegroundColor Green
 exit 0

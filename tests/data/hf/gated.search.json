@@ -1,0 +1,46 @@
+{
+ "url": "/api/models?filter=base_model:quantized:meta-llama/Llama-3.1-8B-Instruct&filter=gguf&sort=downloads&limit=10",
+ "note": "fetched 2026-12-27, ids only",
+ "body": [
+  {
+   "id": "bartowski/Meta-Llama-3.1-8B-Instruct-GGUF",
+   "private": false
+  },
+  {
+   "id": "lmstudio-community/Meta-Llama-3.1-8B-Instruct-GGUF",
+   "private": false
+  },
+  {
+   "id": "MaziyarPanahi/Meta-Llama-3.1-8B-Instruct-GGUF",
+   "private": false
+  },
+  {
+   "id": "mlabonne/Meta-Llama-3.1-8B-Instruct-abliterated-GGUF",
+   "private": false
+  },
+  {
+   "id": "unsloth/Llama-3.1-8B-Instruct-GGUF",
+   "private": false
+  },
+  {
+   "id": "Xylolabs/Llama-3.1-8B-Instruct-GGUF",
+   "private": false
+  },
+  {
+   "id": "AlicanKiraz0/Cybersecurity-BaronLLM_Offensive_Security_LLM_Q6_K_GGUF",
+   "private": false
+  },
+  {
+   "id": "mradermacher/Meta-Llama-3.1-8B-Instruct-GGUF",
+   "private": false
+  },
+  {
+   "id": "sam-llm-dev/Llama-3.1-8B-SAM-GGUF",
+   "private": false
+  },
+  {
+   "id": "legraphista/Meta-Llama-3.1-8B-Instruct-IMat-GGUF",
+   "private": false
+  }
+ ]
+}

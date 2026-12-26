@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mẫu giao diện AI Hub</title>
+<!-- Bản thật đi kèm file phông (OFL), không gọi ra Internet. -->
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&display=swap">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#fff,#141414);--side:light-dark(#f3f3f1,#1b1b1b);--up:light-dark(#fff,#242424);--ink:light-dark(#161616,#f4f4f2);--soft:light-dark(#5c5c58,#a9a9a4);--line:light-dark(#dededa,#343432);--slot:light-dark(#e9e9e6,#2a2a29);
+--chat:#3d5afe;--music:#ff6a3d;--picture:#8b3dff;--pick:#ffd43b;
+--ok:light-dark(#157a3c,#5fd08a);--warn:light-dark(#8f5600,#f2b84b);--bad:light-dark(#c0261c,#ff8478)}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:400 16px/1.5 "Be Vietnam Pro","Segoe UI",system-ui,sans-serif;overflow-x:clip}
+h1{font-size:clamp(30px,4.2vw,46px);line-height:1.08;font-weight:700;letter-spacing:-.025em;margin:0;text-wrap:balance}
+h2{font-size:20px;line-height:1.25;font-weight:600;letter-spacing:-.01em;margin:0 0 14px}
+h3{font-size:16px;font-weight:600;margin:0}p{margin:0}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}:focus-visible{outline:3px solid var(--chat);outline-offset:2px}
+svg{flex:none}.soft{color:var(--soft)}small{font-size:14px}.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}
+.btn{min-height:44px;padding:0 18px;border:0;border-radius:12px;background:var(--slot);font-weight:500;display:inline-flex;align-items:center;justify-content:center;gap:8px;white-space:nowrap}
+.btn:hover{filter:brightness(.95)}.go{background:var(--ink);color:var(--bg)}.del{color:var(--bad)}.btn:disabled{opacity:.4;cursor:default}
+.app{display:grid;grid-template-columns:236px minmax(0,1fr);min-height:760px}
+.side{background:var(--side);padding:22px 14px;display:flex;flex-direction:column;gap:26px}
+.brand{display:flex;gap:11px;align-items:center;padding:0 8px;font-weight:700;font-size:18px;letter-spacing:-.02em}
+nav{display:grid;gap:3px}
+nav button{display:flex;gap:12px;align-items:center;min-height:44px;padding:0 12px;border:0;border-radius:11px;background:none;color:var(--soft);font-weight:500;text-align:left}
+nav button:hover{color:var(--ink)}nav [aria-current]{background:var(--up);color:var(--ink);box-shadow:0 1px 2px #0002}
+.side .foot{margin-top:auto;position:sticky;bottom:18px;display:grid;gap:10px}
+main{padding:clamp(22px,4vw,46px) clamp(16px,4vw,52px) 90px;max-width:1180px}
+.lead{margin:10px 0 0;color:var(--soft);font-size:17px;max-width:62ch}
+section{margin-top:44px}.row{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center}.sp{justify-content:space-between}
+/* the picture: machines as shelves, as long as their memory */
+.shelf{display:grid;gap:26px;margin-top:34px}
+.m header{display:flex;flex-wrap:wrap;gap:2px 12px;align-items:baseline;margin-bottom:8px}
+.m header b{font-size:18px;font-weight:600;letter-spacing:-.01em}.m header .free{margin-left:auto;font-weight:500}
+.rail{--s:25;position:relative;height:74px}
+.case{position:absolute;inset:0 auto 0 0;background:var(--slot);border-radius:14px;overflow:hidden;display:flex;gap:3px;padding:5px}
+.bl{border:0;border-radius:10px;color:#fff;padding:0 13px;text-align:left;display:flex;flex-direction:column;justify-content:center;line-height:1.25;overflow:hidden;font-weight:600;font-size:15px}
+.bl span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.bl small{font-weight:500;font-size:13px;opacity:.92}
+.chat{background:var(--chat)}.music{background:#d9481c}.picture{background:var(--picture)}
+.run{background-image:linear-gradient(100deg,#fff0 35%,#ffffff3d 50%,#fff0 65%);background-size:250% 100%;animation:run 2.2s linear infinite}@keyframes run{from{background-position:160% 0}to{background-position:-90% 0}}
+.off .case{opacity:.45;filter:grayscale(1)}.dim .bl:not(.new){opacity:.28}
+.new{position:absolute;top:5px;bottom:5px;background:var(--pick);color:#1b1600;box-shadow:0 5px 16px #0003}
+.over{background:repeating-linear-gradient(-45deg,#e5372b 0 9px,#c92a20 9px 18px);color:#fff}
+/* choose a machine */
+.m[role=radio]{padding:16px 18px;margin:0 -18px;border-radius:20px;cursor:pointer}.m[role=radio]:hover{background:var(--side)}
+.m[aria-checked=true]{background:var(--side);box-shadow:inset 0 0 0 2px var(--ink)}.m[aria-disabled=true]{cursor:default}
+.cols{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:44px}
+.list{list-style:none;margin:0;padding:0}.list li{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;padding:13px 0;border-top:1px solid var(--line)}.list li:last-child{border-bottom:1px solid var(--line)}
+.grow{flex:1 1 210px}.tag{width:12px;height:36px;border-radius:5px;flex:none}
+.turn{width:30px;height:30px;border-radius:50%;background:var(--slot);display:grid;place-items:center;font-weight:600;font-size:14px;flex:none}
+.paste{display:flex;gap:8px;background:var(--side);border-radius:18px;padding:8px;margin-top:26px}.paste:focus-within{box-shadow:0 0 0 3px var(--chat)}
+.paste input{flex:1;border:0;background:none;outline:0;padding:0 14px;height:52px;font-size:17px}.paste .btn{min-height:52px}
+.seg{display:inline-flex;flex-wrap:wrap;background:var(--side);border-radius:13px;padding:4px;gap:2px}.seg button{border:0;background:none;border-radius:10px;min-height:44px;padding:0 15px;color:var(--soft);font-weight:500}
+.seg [aria-pressed=true]{background:var(--up);color:var(--ink);box-shadow:0 1px 2px #0003}
+.bar{height:10px;border-radius:5px;background:var(--slot);overflow:hidden;margin-top:10px}.bar i{display:block;height:100%;background:var(--ink);border-radius:5px}
+.say{padding:16px 18px;border-radius:16px;background:var(--side);margin-top:26px;display:flex;flex-wrap:wrap;gap:12px;align-items:center}.say svg{color:var(--warn)}.say.b svg{color:var(--bad)}
+.addr{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:6px 6px 6px 16px;background:var(--side);border-radius:14px;margin-top:8px}.addr code{font:500 15px/1.4 "Cascadia Mono",Consolas,monospace;overflow-wrap:anywhere}
+.qr{background:#fff;border-radius:12px;padding:9px;width:118px;height:118px}
+.talk{display:grid;gap:22px;margin-top:34px;max-width:720px}.me{justify-self:end;background:var(--chat);color:#fff;padding:12px 18px;border-radius:20px 20px 5px 20px;max-width:85%}.it{font-size:17px;max-width:62ch}
+.solo{max-width:620px;margin:0 auto;padding:60px 20px 80px}.choice{display:flex;gap:18px;align-items:center;width:100%;text-align:left;border:0;background:var(--side);border-radius:20px;padding:20px;margin-top:12px}.choice:hover{box-shadow:inset 0 0 0 2px var(--ink)}
+.choice b{font-size:18px;font-weight:600;display:block}.pic{width:84px;height:60px;border-radius:12px;background:var(--slot);padding:8px;display:flex;gap:4px;flex:none}.pic i{border-radius:5px}
+.code{font:600 clamp(34px,8vw,54px)/1 "Be Vietnam Pro",sans-serif;letter-spacing:.06em;font-variant-numeric:tabular-nums;border:0;background:var(--side);border-radius:18px;padding:24px;width:100%;margin:24px 0 16px;text-align:center}
+.trays{display:flex;flex-wrap:wrap;gap:18px}.menu{width:250px;background:var(--side);border-radius:14px;padding:8px}.menu p{padding:8px 12px}.menu p:first-child{font-weight:600;border-bottom:1px solid var(--line);margin-bottom:4px}
+.set{display:grid;grid-template-columns:170px minmax(0,1fr);gap:18px 26px;align-items:center;margin-top:34px}
+.field{width:100%;height:46px;border:0;border-radius:12px;background:var(--side);padding:0 15px}
+.tick{display:flex;gap:12px;align-items:center;min-height:44px}.tick input{width:22px;height:22px;accent-color:var(--ink)}
+dialog{border:0;border-radius:24px;background:var(--bg);color:var(--ink);padding:28px;width:min(500px,calc(100vw - 32px));box-shadow:0 24px 80px #0007}dialog::backdrop{background:#000a}dialog p,dialog ul{margin:10px 0 0}dialog .row{margin-top:24px}
+.kit{display:flex;gap:10px;align-items:center;justify-content:center;background:#ffd43b;color:#1b1600;padding:6px 16px;font-size:14px;white-space:nowrap}.kit select{height:34px;border:0;border-radius:9px;background:#1b1600;color:#fff;padding:0 8px;max-width:60%}
+@media(max-width:940px){.rail{--s:var(--t)}.app{grid-template-columns:184px minmax(0,1fr)}.cols{grid-template-columns:minmax(0,1fr)}}@media(max-width:680px){.new{max-width:100%}.app{grid-template-columns:minmax(0,1fr)}.side{padding:12px 16px;gap:10px;flex-direction:row;flex-wrap:wrap;align-items:center;justify-content:space-between}.side nav{order:3;width:100%;grid-auto-flow:column;grid-auto-columns:auto}nav button{justify-content:center;padding:0 4px;font-size:14px;white-space:nowrap}.m[role=radio]{margin:0 -10px;padding:14px 10px}.m header .free{margin-left:0;width:100%}nav svg{display:none}.side .foot{margin:0}.side .foot small{display:none}.cols{grid-template-columns:minmax(0,1fr)}.set{grid-template-columns:minmax(0,1fr);gap:6px}.set>*:nth-child(even){margin-bottom:14px}.bl{padding:0 8px;font-size:13px}.bl small{font-size:12px}.paste{flex-wrap:wrap}.paste input{flex:1 1 100%}.paste .btn{flex:1}}
+@media(prefers-reduced-motion:reduce){.run{animation:none}}
+</style>
+</head>
+<body>
+<div class="kit"><label for="view">Bản mẫu, chọn màn hình</label><select id="view"></select></div>
+<div id="page"></div>
+<dialog id="dlg" aria-labelledby="dt"><h2 id="dt" style="font-size:24px;margin:0"></h2><div id="db"></div><div class="row"><button class="btn go" id="dy"></button><button class="btn" id="dn">Để nguyên</button></div></dialog>
+<script>
+{
+const $=i=>document.getElementById(i),gb=n=>n.toFixed(1).replace('.',',')+' GB'
+const PCS=[
+ {n:'PC-A',d:'Máy chủ, RTX 4080',t:16,m:[['qwen3-8b','chat',6.3,1],['moss-music','music',6]]},
+ {n:'Mac Studio',d:'Apple M4, qua Tailscale',t:24,m:[['gemma-3-12b','chat',9.1]]},
+ {n:'PC-B',d:'RTX 3060',t:12,m:[['muq-eval','music',3.1],['audiobox','music',2.2]]}]
+const Q=[['Q4_K_M','Nhẹ, nên dùng',9,10.5],['Q6_K','Kỹ hơn',12.1,13.6],['Q8_0','Gần bản gốc',15.7,17.2]]
+let q=0,to=1,view='Tổng quan'
+const used=p=>p.m.reduce((a,m)=>a+m[2],0),free=p=>p.t-used(p)
+const I={home:'<path d="M3 5h18v5H3zM3 14h18v5H3z"/><path d="M6.5 7.5h5M6.5 16.5h8"/>',model:'<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/>',talk:'<path d="M4 5h16v11H11l-5 4v-4H4z"/>',pc:'<path d="M3 4h18v12H3zM8 20h8M12 16v4"/>',warn:'<path d="M12 4l9 16H3zM12 10v4M12 17v.5"/>',plus:'<path d="M12 5v14M5 12h14"/>'}
+const ic=k=>`<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">${I[k]}</svg>`
+const b=(t,c='',a='')=>`<button type="button" class="btn ${c}" ${a}>${t}</button>`
+const d=k=>`data-d="${k}"`
+const block=([n,k,g,r],t)=>`<div class="bl ${k} ${r?'run':''}" style="width:${g/t*100}%" title="${n}, ${gb(g)}"><span>${n}</span><small>${gb(g)}</small></div>`
+const machine=(p,o={})=>`<article class="m ${o.off?'off':''} ${o.dim?'dim':''}" style="--t:${p.t}" ${o.a||''}><header><b>${p.n}</b><small class="soft">${p.d}</small><small class="free ${o.c||'soft'}">${o.say||'còn '+gb(o.empty?p.t:free(p))+' trống'}</small></header><div class="rail"><div class="case" style="width:calc(${p.t}/var(--s)*100%)">${o.empty?'':p.m.map(m=>block(m,p.t)).join('')}</div>${o.over||''}</div></article>`
+const shelf=(f=()=>({}),l=PCS)=>`<div class="shelf">${l.map((p,i)=>machine(p,f(p,i))).join('')}</div>`
+const say=(t,s,x='',c='')=>`<div class="say ${c}" role="${c?'alert':'status'}">${ic('warn')}<div class="grow"><h3>${t}</h3><p class="soft">${s}</p></div>${x}</div>`
+const head=(t,s)=>`<h1>${t}</h1><p class="lead">${s}</p>`
+const QR=(()=>{let s='',n=21,r=7;const f=(x,y)=>`<path d="M${x} ${y}h7v7h-7zM${x+1} ${y+1}v5h5v-5zM${x+2} ${y+2}h3v3h-3z" fill-rule="evenodd"/>`;for(let y=0;y<n;y++)for(let x=0;x<n;x++){r=(r*73+41)%1009;if(r%2&&!((x<8&&y<8)||(x>12&&y<8)||(x<8&&y>12)))s+=`M${x} ${y}h1v1h-1z`}return`<svg class="qr" viewBox="0 0 21 21" role="img" aria-label="Mã QR ví dụ" fill="#111"><path d="${s}"/>${f(0,0)+f(14,0)+f(0,14)}</svg>`})()
+const line=`<div><h2>Đang chạy và đang chờ</h2><ol class="list">
+<li><span class="tag chat"></span><div class="grow"><h3>qwen3-8b</h3><small class="soft">Phần mềm viết truyện, chạy được 12 giây</small></div><b class="ok">Đang chạy</b></li>
+<li><span class="turn">1</span><div class="grow"><h3>Laptop</h3><small class="soft">chờ qwen3-8b, khoảng 20 giây nữa</small></div>${b('Huỷ')}</li>
+<li><span class="turn">2</span><div class="grow"><h3>Phần mềm viết truyện</h3><small class="soft">chờ qwen3-8b, khoảng 40 giây nữa</small></div>${b('Huỷ')}</li></ol></div>`
+const reach=`<div><h2>Mở từ điện thoại, máy khác</h2><div class="row" style="flex-wrap:nowrap;align-items:flex-start">${QR}<div><p>Quét một lần, lần sau vào thẳng.</p><div class="row" style="margin-top:12px">${b('Chép link')}</div></div></div></div>`
+const api=`<section><h2>Dùng trong phần mềm khác</h2><div class="cols" style="gap:8px 20px"><div class="addr"><code>http://ai-hub.local:8131/v1</code>${b('Chép')}</div><div class="addr"><code>Key ••••••••••••</code>${b('Chép')}</div></div></section>`
+const inst=(l)=>`<ul class="list">${l.map(([n,k,s,p,x])=>`<li><span class="tag ${k}"></span><div class="grow"><h3>${n}</h3><small class="soft">${s}</small></div><small>${p}</small><div class="row">${x??b('Dùng thử')+b('Chuyển máy','',d('mv'))+b('Gỡ','del',d('rm'))}</div></li>`).join('')}</ul>`
+const OK='<span class="ok">Sẵn sàng</span>'
+const ALL=[['qwen3-8b','chat','Chat, PC-A',OK],['gemma-3-12b','chat','Chat và đọc ảnh, Mac Studio',OK],['moss-music','music','Mô tả nhạc, PC-A',OK],['muq-eval','music','Chấm điểm nhạc, PC-B',OK]]
+const paste=v=>`<div class="paste"><input id="u" type="url" aria-label="Link Hugging Face" placeholder="Dán link Hugging Face vào đây" value="${v||''}">${b('Xem model','go','data-v="Model: chọn máy"')}</div>`
+function fit(){const need=Q[q][3];if(need+.5>PCS[to].t)to=PCS.findIndex(p=>need+.5<=p.t&&free(p)>=need+.5);if(to<0)to=PCS.findIndex(p=>need+.5<=p.t)
+ const f=(p,i)=>{const no=need+.5>p.t,side=free(p)>=need+.5,x=side?used(p):0
+  return{dim:!side&&!no,c:no?'bad':side?'ok':'warn',say:no?`Thiếu ${gb(need+.5-p.t)}`:side?'Vừa, chạy cùng lúc với model đang có':'Vừa, nhưng phải thay phiên với model đang có',
+  a:`role="radio" aria-checked="${i===to}" tabindex="${no?-1:0}" ${no?'aria-disabled="true"':`data-to="${i}"`}`,
+  over:`<div class="bl new ${no?'over':''}" style="left:calc(${x}/var(--s)*100% + 5px);width:calc(${need}/var(--s)*100% - 8px)"><span>Qwen3-14B</span><small>cần ${gb(need)}</small></div>`}}
+ return head('Đặt Qwen3-14B vào máy nào?','Của Qwen, giấy phép Apache 2.0, dùng để chat. Chưa tải gì cả.')+
+ `<div style="margin-top:26px"><div class="seg" role="group" aria-label="Bản nén">${Q.map((x,i)=>`<button type="button" aria-pressed="${i===q}" data-q="${i}">${x[1]} <small class="soft">${gb(x[2])}</small></button>`).join('')}</div></div>
+ <div class="shelf" role="radiogroup" aria-label="Máy" style="gap:8px">${PCS.map((p,i)=>machine(p,f(p,i))).join('')}</div>
+ <div class="row" style="margin-top:28px">${b(`Cài vào ${PCS[to].n}, tải ${gb(Q[q][2])}`,'go','data-v="Model: đang tải"')}${b('Bỏ','','data-v="Model"')}<small class="soft">Chỉ cài model từ nguồn bạn tin.</small></div>`}
+const chat=(x,s)=>head('Dùng thử','Hỏi thử một câu để biết model chạy thế nào.')+`<div class="seg" style="margin-top:24px"><button type="button" aria-pressed="true">qwen3-8b</button><button type="button" aria-pressed="false">gemma-3-12b</button></div><div class="talk"><p class="me">Viết một câu chào buổi sáng.</p>${x}</div><p aria-live="polite" class="soft" style="margin-top:20px">${s}</p><div class="paste" style="max-width:720px"><input type="text" aria-label="Tin nhắn" placeholder="Nhập tin nhắn">${b('Gửi','go')}</div>`
+const free3=()=>gb(PCS.reduce((a,p)=>a+free(p),0))
+const V={
+'Tổng quan':()=>head('Mọi thứ đang dùng được','3 máy, 5 model. Còn '+free3()+' bộ nhớ GPU trống.')+shelf()+`<section class="cols">${line}${reach}</section>`+api,
+'Tổng quan: mới cài':()=>head('Hub đã chạy','Bước tiếp theo: cài model đầu tiên.')+`<div style="margin-top:24px">${b('Cài model','go','data-v="Model: chưa có"')}</div>`+shelf(()=>({empty:1}),[PCS[0]])+`<section>${reach}</section>`+api,
+'Tổng quan: một máy tắt':()=>head('Mac Studio mất liên lạc 3 phút','gemma-3-12b chưa dùng được cho tới khi máy đó bật lại. Các model khác vẫn chạy.')+shelf((p,i)=>i===1?{off:1,c:'bad',say:'Mất liên lạc 3 phút'}:{})+`<section class="cols">${line}${reach}</section>`+api,
+'Tổng quan: đang xem':()=>head('Đang xem trạng thái máy…','Thường mất vài giây.')+`<div class="shelf">${PCS.map(p=>`<div class="rail" style="--t:${p.t}"><div class="case run" style="width:calc(${p.t}/var(--s)*100%)"></div></div>`).join('')}</div>`,
+'Tổng quan: mất hub':()=>head('Không liên lạc được với AI Hub','Trang tự thử lại. Đang hiện số lúc 10:32.')+shelf(()=>({off:1,say:'lúc 10:32'})),
+'Model':()=>head('Model','Dán một link, hub cho biết máy nào chạy được trước khi tải.')+paste()+`<section><h2>Đã cài</h2>${inst(ALL)}</section>`,
+'Model: chọn máy':fit,
+'Model: đang tải':()=>head('Model','Dán một link, hub cho biết máy nào chạy được trước khi tải.')+paste()+`<section><h2>Đang cài</h2><div class="row sp"><div class="grow"><h3>qwen3-14b</h3><p class="soft">Đang tải vào Mac Studio, còn khoảng 4 phút</p></div><b style="font-size:26px;letter-spacing:-.02em">42%</b>${b('Dừng và gỡ','del',d('rm'))}</div><div class="bar" role="progressbar" aria-valuenow="42" aria-label="Tiến độ tải"><i style="width:42%"></i></div><p class="soft" style="margin-top:8px"><small>3,8 / 9,0 GB. Tắt máy giữa chừng thì lần sau tải tiếp.</small></p></section><section><h2>Đã cài</h2>${inst(ALL)}</section>`,
+'Model: cài hỏng':()=>head('Model','Dán một link, hub cho biết máy nào chạy được trước khi tải.')+paste()+say('qwen3-14b chưa cài được','Ổ đĩa của Mac Studio còn thiếu 3 GB.',b('Thử lại','go')+b('Chọn máy khác')+b('Gỡ','del',d('rm')),'b')+`<section><h2>Đã cài</h2>${inst(ALL)}</section>`,
+'Model: chưa có':()=>head('Dán link để cài model đầu tiên','Hub đọc link, cho biết máy nào chạy được và cần bao nhiêu chỗ. Chưa tải gì cho tới khi bạn đồng ý.')+paste(),
+'Dùng thử':()=>chat('<p class="it">Chào buổi sáng! Chúc bạn một ngày thật nhẹ nhàng.</p>','qwen3-8b trên PC-A, trả lời trong 1,2 giây'),
+'Dùng thử: đang nạp':()=>chat('','Đang nạp model, lần đầu có thể lâu…'),
+'Dùng thử: đang chờ':()=>chat('','Còn 2 việc đứng trước, khoảng 40 giây nữa.'),
+'Dịch vụ (đợt 3)':()=>head('Dịch vụ','Bật thêm ảnh, video và model của nhà cung cấp khác.')+`<section>${inst([['Google Flow','picture','Tạo ảnh và video. Cần tài khoản Google','<span class="warn">Còn 1 việc: đăng nhập</span>',b('Đăng nhập Google','go')],['9router','chat','Model chat của nhiều nhà cung cấp','<span class="soft">Đang tắt</span>',b('Bật','go')]])}</section>`,
+'Máy này':()=>head('Máy này','PC-B, đang nối với hub trên PC-A trong mạng nhà.')+shelf(()=>({}),[PCS[2]])+`<div class="set"><label for="nm">Tên máy</label><input class="field" id="nm" value="PC-B"><span>Thư mục model</span><div class="addr" style="margin:0"><code>D:\\AI Hub\\models</code>${b('Đổi')}</div><span>Cách chạy</span><div><label class="tick"><input type="checkbox" checked>Cho hub cài model vào máy này</label><label class="tick"><input type="checkbox" checked>Chạy cùng máy tính</label></div><span>Khi máy chủ hỏng</span><div><p class="soft">Máy này giữ bản sao cấu hình, mới nhất lúc 14:05 hôm nay.</p><p style="margin-top:10px">${b('Biến máy này thành máy chủ','',d('host'))}</p></div></div>`,
+}
+const pic=(...x)=>`<span class="pic">${x.map(([w,c])=>`<i style="width:${w}%;background:${c}"></i>`).join('')}</span>`
+const SOLO={
+'Lần đầu mở':()=>head('Máy này làm gì?','Đổi được sau này.')+`<div style="height:18px"></div><button class="choice" data-v="Gõ mã">${pic([38,'var(--chat)'],[30,'#d9481c'],[24,'var(--pick)'])}<span><b>Tham gia hub PC-A</b><span class="soft">Vừa tìm thấy trong mạng. Máy này góp thêm card đồ hoạ.</span></span></button><button class="choice" data-v="Mở cổng">${pic([100,'var(--ink)'])}<span><b>Làm máy chủ mới</b><span class="soft">Chọn máy bật thường xuyên nhất. Các máy khác nối vào đây.</span></span></button><button class="choice">${pic([46,'var(--soft)'])}<span><b>Tham gia hub khác</b><span class="soft">Gõ địa chỉ nếu hub không tự hiện ra.</span></span></button>`,
+'Gõ mã':()=>head('Gõ mã để vào hub PC-A','Trên trang của hub, bấm “Mời máy” để lấy mã 8 số.')+`<input class="code" inputmode="numeric" aria-label="Mã 8 số" value="4821 0937"><div class="row">${b('Tham gia','go','data-v="Tổng quan"')}${b('Quay lại','','data-v="Lần đầu mở"')}</div>`,
+'Mở cổng':()=>head('Cho máy khác vào hub','Windows sẽ hỏi quyền một lần để mở cổng cho mạng nhà và Tailscale. Internet bên ngoài vẫn không vào được.')+`<div class="row" style="margin-top:28px">${b('Cho phép','go','data-v="Tổng quan: mới cài"')}${b('Chỉ dùng trên máy này')}</div>`,
+'Đang khởi động lại':()=>head('Đang khởi động lại…','Trang tự mở lại khi hub sẵn sàng.')+`<div class="rail" style="margin-top:30px"><div class="case run" style="width:100%"></div></div>`,
+'Lỗi khi mở':()=>head('Chưa chạy được','Cổng 8131 đang do chương trình example.exe giữ. Tắt chương trình đó rồi thử lại. Chưa có gì được tạo trên máy này.')+`<div class="row" style="margin-top:28px">${b('Thử lại','go')}${b('Mở thư mục nhật ký')}</div>`,
+'Khay hệ thống':()=>{const l=['Mở AI Hub','Mời máy…','Máy này','Khởi động lại','✓ Chạy cùng máy tính','Mở thư mục nhật ký','Thoát'],m=(c,s)=>`<div class="menu"><p class="${c}">${s}</p>${l.map(x=>`<p>${x}</p>`).join('')}</div>`;return head('Khay hệ thống','Đóng cửa sổ thì hub vẫn chạy ở đây.')+`<div class="trays" style="margin-top:28px">${m('ok','Chạy tốt')}${m('warn','Cần chú ý: router')}</div>`}}
+const D={
+ rm:['Gỡ qwen3-14b khỏi Mac Studio?','<p>Giải phóng 9,0 GB. Muốn dùng lại thì phải tải lại.</p>','Gỡ qwen3-14b'],
+ mv:['Chuyển qwen3-8b sang Mac Studio?','<p>Mac Studio tải 5,0 GB. Trong lúc đó model vẫn chạy trên PC-A; thử xong mới đổi.</p>','Chuyển sang Mac Studio'],
+ inv:['Mời thêm máy','<p>Mở AI Hub trên máy mới, chọn “Tham gia hub PC-A” rồi gõ mã này. Mã dùng được trong 10 phút.</p><p class="code" style="padding:20px;margin:18px 0 0">4821 0937</p>','Chép mã'],
+ host:['Biến PC-B thành máy chủ?','<p>Dùng bản sao cấu hình lúc 14:05 hôm nay. Các máy khác tự nối sang, không phải ghép lại.</p><p><b>Không mang theo được:</b></p><ul><li>Việc đang chờ và kết quả chưa lấy</li><li>Model nằm trên PC-A, cho tới khi máy đó bật lại</li></ul><p>Phần mềm đang gọi bằng IP của PC-A phải đổi địa chỉ.</p>','Biến thành máy chủ']}
+const NAV=[['Tổng quan','home'],['Model','model'],['Dùng thử','talk'],['Máy này','pc']]
+function draw(){$('view').value=view
+ $('page').innerHTML=SOLO[view]?`<main class="solo">${SOLO[view]()}</main>`:`<div class="app"><aside class="side"><div class="brand"><svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true"><rect width="30" height="30" rx="8" fill="var(--ink)"/><rect x="6" y="8" width="11" height="5" rx="1.5" fill="#6f86ff"/><rect x="18.5" y="8" width="5.500" height="5" rx="1.500" fill="#ff6a3d"/><rect x="6" y="17" width="6" height="5" rx="1.500" fill="#ffd43b"/><rect x="13.500" y="17" width="10.500" height="5" rx="1.500" fill="var(--soft)"/></svg>AI Hub</div><nav aria-label="Mục">${NAV.map(([n,i])=>`<button type="button" data-v="${n}" ${view.startsWith(n)?'aria-current="page"':''}>${ic(i)}${n}</button>`).join('')}</nav><div class="foot">${b(ic('plus')+'Mời máy','',d('inv'))}<small class="soft" style="padding:0 8px">Số liệu và tên máy là ví dụ</small></div></aside><main>${V[view]()}</main></div>`}
+$('view').innerHTML=[...Object.keys(V),...Object.keys(SOLO)].map(n=>`<option>${n}</option>`).join('')
+$('view').onchange=e=>{view=e.target.value;draw()}
+const act=e=>{const t=s=>e.target.closest(s);let x
+ if(x=t('[data-v]')){view=x.dataset.v;draw();scrollTo(0,0)}
+ else if(x=t('[data-q]')){q=+x.dataset.q;draw();document.querySelector(`[data-q="${q}"]`).focus()}
+ else if(x=t('[data-to]')){to=+x.dataset.to;draw();document.querySelector(`[data-to="${to}"]`).focus()}
+ else if(x=t('[data-d]')){const[a,c,y]=D[x.dataset.d];$('dt').textContent=a;$('db').innerHTML=c;$('dy').textContent=y;$('dlg').showModal()}}
+$('page').onclick=act
+$('page').onkeydown=e=>{if((e.key===' '||e.key==='Enter')&&e.target.matches('[data-to]')){e.preventDefault();act(e)}}
+$('dy').onclick=$('dn').onclick=()=>$('dlg').close()
+const h=decodeURIComponent(location.hash.slice(1));if(V[h]||SOLO[h])view=h
+draw()
+}
+</script>
+</body>
+</html>

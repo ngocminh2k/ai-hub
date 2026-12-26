@@ -63,10 +63,10 @@ def test_missing_file_is_404(env, ui, path):
 
 
 @pytest.mark.parametrize("method,path", [
-    ("GET", "/ui/"), ("GET", "/ui"), ("GET", "/ui/index.html"), ("GET", "/ui/secret.js"), ("GET", "/ui/app.js/"),
+    ("GET", "/ui/"), ("GET", "/ui"), ("GET", "/ui/index.html"), ("GET", "/ui/secret.txt"), ("GET", "/ui/app.js/"),
     ("GET", "/ui/../router.py"), ("GET", "/ui/%2e%2e/router.py"), ("POST", "/ui/app.js"), ("POST", "/")])
 def test_nothing_else_is_served(env, ui, method, path):
-    (ui / "secret.js").write_text("no", encoding="utf-8")
+    (ui / "secret.txt").write_text("no", encoding="utf-8")
     code, _, raw = call(env.port, method, path, b"" if method == "POST" else None)
     assert code == 404 and error_of(raw)["message"] == "not found: see GET /docs"
 

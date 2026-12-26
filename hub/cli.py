@@ -1,4 +1,4 @@
-﻿import asyncio, json, logging, os, socket, sys, time, uuid
+﻿import asyncio, contextlib, json, logging, os, re, socket, sys, time, uuid
 from http.client import HTTPConnection, HTTPException
 from urllib.parse import urlsplit
 from nats.errors import Error as NatsError
@@ -12,9 +12,15 @@ async def list_(nc, reg=core.REG):
         print(f"{r['machine']:<16} {r['capability']:<14} {r['state']:<10} {r['age']}s ago")
 
 
-async def run(nc, cap, action, payload, queue, timeout=300):
+def _client():
+    """Who asks, for the turns at a model: AI_HUB_CLIENT, else the name of this machine."""
+    return re.sub(r"[^A-Za-z0-9._-]", "-", os.environ.get("AI_HUB_CLIENT") or socket.gethostname())[:64]
+
+
+async def run(nc, cap, action, payload, queue, timeout=300, caller=None):
     req = {"action": action, "payload": payload}
     if not queue:
+        req.update(caller=caller or _client(), seconds=timeout)  # after that nobody waits: it need not start
         r = await nc.request(core.run_subject(cap), core.enc(req), timeout=timeout)
         return core.dec(r.data)
     js, kv = await core.jetstream(nc)
@@ -40,10 +46,9 @@ def _hub_url():
     """-> (host, port, address saved at pairing) of the hub's NATS, from what core.connect uses."""
     url, known = os.environ.get("AI_HUB_URL"), None
     if not url:
-        saved = core.hub_dir() / "hub.json"
-        if not saved.is_file():
+        if not (core.hub_dir() / "hub.json").is_file():
             raise RuntimeError("this machine does not know the hub: run pair.ps1, or set AI_HUB_URL")
-        hub = json.loads(saved.read_text(encoding="utf-8-sig"))
+        hub = core.hub_record()
         url, known = hub["url"], hub.get("ip")
     u = urlsplit(url if "://" in url else "nats://" + url)
     return u.hostname, u.port or 4222, known
@@ -74,7 +79,8 @@ RECENT = 600  # a model heard this many seconds before the check was running unt
 
 async def _models(nc, machine, since, wait, reg):
     """Wait for heartbeats of `machine` received after `since`: what a stopped worker left behind never counts.
-    -> (those rows, rows of models that were running just before and have not come back)."""
+    -> (those rows, rows of models that were running just before and have not come back, whether the machine itself
+    was heard: it says so even with no model)."""
     end, seen = time.monotonic() + wait, False
     while True:
         rows = core.dec((await nc.request(f"{reg}.list", b"", timeout=3)).data)
@@ -82,12 +88,23 @@ async def _models(nc, machine, since, wait, reg):
         rows = [r for r in rows if r["machine"].casefold() == machine.casefold()]
         new = [r for r in rows if r["age"] < elapsed - 0.1]  # `age` is rounded to 0.1 s
         gone = [r for r in rows if r not in new and r["age"] < elapsed + RECENT]
+        here = bool(new) or await _heard(nc, machine, since, reg)
         if seen and not gone and time.monotonic() >= since + SETTLE:  # seen: one more look, a beat comes row by row
-            return new, gone
-        seen = bool(new)
-        if time.monotonic() >= end and (gone or not new):
-            return new, gone
+            return new, gone, here
+        seen = here
+        if time.monotonic() >= end and (gone or not here):
+            return new, gone, here
         await asyncio.sleep(0.5)
+
+
+async def _heard(nc, machine, since, reg):
+    """A heartbeat of the machine itself after `since`."""
+    try:
+        rows = core.dec((await nc.request(f"{reg}.machines", b"", timeout=3)).data)
+    except NatsError:  # a registry from before there were any
+        return False
+    elapsed = time.monotonic() - since
+    return any(r["name"].casefold() == machine.casefold() and r["age"] < elapsed - 0.1 for r in rows)
 
 
 async def check(machine=None, wait=40, reg=core.REG):
@@ -134,13 +151,15 @@ async def check(machine=None, wait=40, reg=core.REG):
     if nc:
         try:
             if machine:
-                rows, gone = await _models(nc, machine, since, wait, reg)
+                rows, gone, here = await _models(nc, machine, since, wait, reg)
                 if rows:
                     print(f"models of {machine}: " + ", ".join(f"{r['capability']} {r['state']}" for r in rows))
                 if gone:
                     ok = False
                     print(f"models of {machine}: no heartbeat in {wait} s from: "
                           + ", ".join(f"{r['capability']} (last seen {r['age']} s ago)" for r in gone))
+                elif not rows and here:
+                    print(f"{machine} is in the hub, with no model yet")
                 elif not rows:
                     ok = False
                     print(f"models of {machine}: no heartbeat in {wait} s: is its worker running?")
@@ -160,7 +179,9 @@ async def main():
     if not a or a[0] not in ("list", "run"):
         sys.exit("usage: python -m hub list | run <capability> <action> '<json>' [--queue]\n"
                  "       python -m hub host-setup [--tls-only] [--new-token] | invite [--host <ip>] [--give-api-key]\n"
-                 "       python -m hub pair [--host <ip or name>] [--port <n>] [--code <code>] | check [--machine <name>]")
+                 "       python -m hub pair [--host <ip or name>] [--port <n>] [--code <code>] | check [--machine <name>]\n"
+                 "       python -m hub app status | discover | init | adopt | pair | promote | check-host | set\n"
+                 "                                                        (one JSON line on stdin)")
     try:
         nc = await _connect()
     except asyncio.TimeoutError:  # join.ps1 runs `list`: it must not hang behind a closed port
@@ -184,6 +205,12 @@ def cli():
         return a[a.index(name) + 1] if name in a[:-1] else None
     # asyncio warns about eof_received() on every TLS close, in the middle of our output.
     logging.getLogger("asyncio").setLevel(logging.ERROR)
+    if a and a[0] == "app":  # for the desktop app: a JSON line in, a JSON line out
+        from . import hostinit
+        line = sys.stdin.buffer.readline()  # the pairing code is in here, never on the command line
+        with contextlib.redirect_stdout(sys.stderr):  # warnings must not break the one line of the answer
+            answer = hostinit.app(a[1] if len(a) > 1 else "", line)
+        return print(json.dumps(answer))
     if a and a[0] == "check":
         sys.exit(asyncio.run(check(machine=option("--machine"))))
     if a and a[0] in ("invite", "pair", "host-setup"):

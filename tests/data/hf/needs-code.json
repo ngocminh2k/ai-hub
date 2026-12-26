@@ -1,0 +1,124 @@
+{
+ "repo": "microsoft/Phi-3.5-vision-instruct",
+ "commit": "12b77fb40b63a2c73c68243d3f767aab688a1b2a",
+ "note": "public answer of /api/models/microsoft/Phi-3.5-vision-instruct/revision/main?blobs=true, fetched 2026-12-27 without a token; unused fields removed",
+ "body": {
+  "id": "microsoft/Phi-3.5-vision-instruct",
+  "author": "microsoft",
+  "sha": "12b77fb40b63a2c73c68243d3f767aab688a1b2a",
+  "private": false,
+  "gated": false,
+  "pipeline_tag": "image-text-to-text",
+  "library_name": "transformers",
+  "tags": [
+   "license:mit"
+  ],
+  "config": {
+   "architectures": [
+    "Phi3VForCausalLM"
+   ],
+   "model_type": "phi3_v",
+   "auto_map": {
+    "AutoConfig": "configuration_phi3_v.Phi3VConfig",
+    "AutoModelForCausalLM": "modeling_phi3_v.Phi3VForCausalLM"
+   }
+  },
+  "cardData": {
+   "license": "mit"
+  },
+  "siblings": [
+   {
+    "rfilename": ".gitattributes",
+    "size": 1519
+   },
+   {
+    "rfilename": "CODE_OF_CONDUCT.md",
+    "size": 444
+   },
+   {
+    "rfilename": "LICENSE",
+    "size": 1141
+   },
+   {
+    "rfilename": "README.md",
+    "size": 18872
+   },
+   {
+    "rfilename": "SECURITY.md",
+    "size": 2656
+   },
+   {
+    "rfilename": "SUPPORT.md",
+    "size": 1244
+   },
+   {
+    "rfilename": "config.json",
+    "size": 3778
+   },
+   {
+    "rfilename": "configuration_phi3_v.py",
+    "size": 10712
+   },
+   {
+    "rfilename": "data_summary_card.md",
+    "size": 4419
+   },
+   {
+    "rfilename": "generation_config.json",
+    "size": 136
+   },
+   {
+    "rfilename": "model-00001-of-00002.safetensors",
+    "size": 4944122112,
+    "lfs": {
+     "sha256": "be7bdee601478b3560aeb7122fe87a7d68445bb21b5f1ca88a764e8530b3aab8",
+     "size": 4944122112
+    }
+   },
+   {
+    "rfilename": "model-00002-of-00002.safetensors",
+    "size": 3349208776,
+    "lfs": {
+     "sha256": "94621eca6936d7a2fb94bd90f37edb0e28850235e7ba2c5e20445d2fc56bcaed",
+     "size": 3349208776
+    }
+   },
+   {
+    "rfilename": "model.safetensors.index.json",
+    "size": 68901
+   },
+   {
+    "rfilename": "modeling_phi3_v.py",
+    "size": 88866
+   },
+   {
+    "rfilename": "preprocessor_config.json",
+    "size": 442
+   },
+   {
+    "rfilename": "processing_phi3_v.py",
+    "size": 22045
+   },
+   {
+    "rfilename": "processor_config.json",
+    "size": 119
+   },
+   {
+    "rfilename": "sample_inference.py",
+    "size": 6778
+   },
+   {
+    "rfilename": "special_tokens_map.json",
+    "size": 670
+   },
+   {
+    "rfilename": "tokenizer.json",
+    "size": 1851360
+   },
+   {
+    "rfilename": "tokenizer_config.json",
+    "size": 9519
+   }
+  ]
+ }
+}

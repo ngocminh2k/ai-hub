@@ -587,8 +587,9 @@ def test_lan_ip_is_back_in_time_when_route_holds_its_pipe_open(monkeypatch):
     assert core.lan_ip() == "192.168.1.5" and time.monotonic() - started < 8  # its limit is 5 s
 
 
-def test_registry_keeps_serving_when_announcing_fails(monkeypatch):
+def test_registry_keeps_serving_when_announcing_fails(monkeypatch, isolated_hub):
     from fakes import FakeNC
+    (isolated_hub / "token.txt").write_text("t")  # every registry has the hub's token
 
     async def go():
         nc, got = FakeNC(), {}

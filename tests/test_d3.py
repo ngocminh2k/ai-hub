@@ -3,6 +3,7 @@ import asyncio, json, os, shutil, socket, subprocess, threading, time, urllib.er
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -74,6 +75,21 @@ def test_app_without_key_gets_d3_result(gateway):
 def test_d3_rejection_is_422_string_error(gateway):
     code, _, body = systemone(gateway(d3_nc(d3={"_error": "HTTPError: HTTP Error 422: bad"})))
     assert code == 422 and isinstance(body["error"], str)
+
+
+@pytest.mark.parametrize("reason,want", [("caller_full", 429), ("line_full", 429), ("expired", 504),
+                                         ("stopping", 503)])
+def test_a_call_that_did_not_start_has_its_own_status(gateway, reason, want):
+    class NC(FakeNC):
+        async def request(self, subject, data, timeout=1):
+            if subject.endswith(".list"):
+                return await super().request(subject, data, timeout)
+            asked.append(core.dec(data))
+            return SimpleNamespace(data=core.enc({"ok": False, "error": "why", "reason": reason}))
+    asked = []
+    code, headers, body = systemone(gateway(NC(rows=[FakeNC.row("d3", "ready")])), {"state": "s"})
+    assert (code, body) == (want, {"error": "why"}) and ("retry-after" in headers) == (want == 429)
+    assert (asked[0]["caller"], asked[0]["seconds"]) == ("127.0.0.1", 900)
 
 
 @contextmanager
@@ -307,8 +323,9 @@ def test_exited_process_is_restarted(tmp_path):
     ("run-registry.ps1", [], None, "-m hub.registry host="),
     ("run-worker.ps1", ["-Machine", "PC1", "-Adapters", "d3,muq_eval"], None,
      '-m hub.worker --machine PC1 --adapters d3,muq_eval host='),
+    ("run-worker.ps1", ["-Machine", "PC1"], None, "-m hub.worker --machine PC1 host="),
 ])
-def test_launch_script_runs_under_the_restart_loop(tmp_path, script, args, key, expected):
+def test_launch_script_runs_under_the_restart_loop(tmp_path, script, args, key, expected, hub_dir=False):
     """Copy of the real scripts with a fake python that records its arguments and fails."""
     for name in (script, "run-loop.ps1"):
         shutil.copy(ROOT / name, tmp_path)
@@ -317,6 +334,9 @@ def test_launch_script_runs_under_the_restart_loop(tmp_path, script, args, key, 
     fake.write_text('@echo %* host=%AI_GATEWAY_HOST%>>"%~dp0runs.txt"\r\n@exit /b 1\r\n')
     env = {k: v for k, v in os.environ.items() if k != "AI_GATEWAY_HOST"}
     env["AI_ROUTER_KEY_FILE"] = str(tmp_path / "router-key.txt")
+    if hub_dir:  # no key file named: the one in the hub folder
+        del env["AI_ROUTER_KEY_FILE"]
+        env["AI_HUB_DIR"] = str(tmp_path)
     if key is not None:
         (tmp_path / "router-key.txt").write_text(key)
     # shorten the loop's pause by shadowing Start-Sleep
@@ -336,3 +356,9 @@ def test_launch_script_runs_under_the_restart_loop(tmp_path, script, args, key, 
     finally:
         p.kill()
         p.wait(10)
+
+
+@pytest.mark.skipif(not shutil.which("powershell"), reason="needs Windows PowerShell")
+def test_the_gateway_takes_the_router_key_from_ai_hub_dir(tmp_path):
+    test_launch_script_runs_under_the_restart_loop(tmp_path, "run-gateway.ps1", [], "k",
+                                                   r"gateway\router.py host=0.0.0.0", hub_dir=True)

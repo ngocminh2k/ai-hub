@@ -265,7 +265,8 @@ def finish(env, jid, ok=True):
 
 def test_unfinished_job_is_queued(hub):
     jid = create(hub, {"model": "muq-eval"})[2]["id"]
-    assert get(hub, f"/v1/jobs/{jid}") == (200, {"id": jid, "status": "queued"})
+    assert get(hub, f"/v1/jobs/{jid}") == (200, {"id": jid, "status": "queued", "state": None, "ahead": None,
+                                                "wait_seconds": None})  # a worker without `queue: 2`
 
 
 def test_finished_job_is_completed(hub):

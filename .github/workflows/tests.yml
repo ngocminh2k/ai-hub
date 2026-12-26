@@ -1,0 +1,39 @@
+# The Python tests on clean machines. The desktop shell has its own workflow.
+name: tests
+
+on:
+  push:
+    branches: [main, "feat/**"]
+    paths-ignore: ["desktop/**", "openspec/**", "**.md"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: windows-2025, system: windows, python: .venv/Scripts/python}
+          - {os: macos-15, system: macos, python: .venv/bin/python}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: pipx install uv==0.14.0
+      - run: uv venv --python 3.13 .venv
+      - run: uv pip install --python .venv -r requirements.txt pytest pytest-xdist
+      # the pinned nats-server, the way the hub gets it; the tests find it on PATH
+      - run: ${{ matrix.python }} -c "from hub import tools; print(tools.ensure('nats-server', '${{ matrix.system }}'))" >> "$GITHUB_PATH"
+      - run: ${{ matrix.python }} -m pytest -q tests -n 4 --dist worksteal -rs

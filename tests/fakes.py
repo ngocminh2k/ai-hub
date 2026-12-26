@@ -1,5 +1,5 @@
 """Test doubles: FakeUpstream (9router / muse-studio over real HTTP) and FakeNC (the hub's NATS client)."""
-import asyncio, http.client, json, socket, sys, threading, time
+import asyncio, http.client, json, re, socket, sys, threading, time
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "gateway"))
 from nats.errors import MaxPayloadError, TimeoutError as NatsTimeout
-from nats.js.errors import KeyNotFoundError, NotFoundError, ObjectNotFoundError
+from nats.js.errors import APIError, KeyNotFoundError, KeyWrongLastSequenceError, NotFoundError, ObjectNotFoundError
 from hub import core, files
 
 
@@ -91,12 +91,82 @@ async def _nothing(*a, **kw):
     pass
 
 
+class _KV:
+    """A KV bucket in memory: as much of the client library's as hub/line.py uses. values: {key: bytes}"""
+
+    def __init__(self, nc, values, name=None):
+        self.nc, self.values, self.name = nc, values, name
+        self.seq, self.last, self.watches = 0, {}, []  # last: key -> its revision, also of a deleted one
+
+    def _entry(self, key):
+        return SimpleNamespace(key=key, value=self.values.get(key), revision=self.last.get(key, 0),
+                               created=None, operation=None if key in self.values else "DEL")
+
+    def _changed(self, key):
+        self.seq += 1
+        self.last[key] = self.seq
+        for pattern, told in self.watches:
+            if pattern.fullmatch(key):
+                told.put_nowait(self._entry(key))
+        return self.seq
+
+    async def put(self, key, value):
+        self.nc._maybe_fail(f"{self.name}.put")
+        self.nc._fits(value)
+        self.values[key] = value
+        return self._changed(key)
+
+    async def create(self, key, value):
+        if key in self.values:
+            raise KeyWrongLastSequenceError
+        return await self.put(key, value)
+
+    async def update(self, key, value, last):
+        if self.last.get(key, 0) != last:
+            raise KeyWrongLastSequenceError
+        return await self.put(key, value)
+
+    async def delete(self, key, last=None):
+        if last is not None and self.last.get(key, 0) != last:
+            raise APIError(code=400, err_code=10071)
+        self.values.pop(key, None)
+        self._changed(key)
+
+    async def get(self, key):
+        if key not in self.values:
+            raise KeyNotFoundError
+        return self._entry(key)
+
+    @staticmethod
+    def pattern(subject):
+        return re.compile(re.escape(subject).replace(r"\*", "[^.]+").replace(">", ".+"))
+
+    async def watch(self, subject):
+        pattern, told = self.pattern(subject), asyncio.Queue()
+        for key in list(self.values):
+            if pattern.fullmatch(key):
+                told.put_nowait(self._entry(key))
+        told.put_nowait(None)
+        self.watches.append(watch := (pattern, told))
+
+        async def updates(timeout=5):
+            try:
+                return await asyncio.wait_for(told.get(), timeout)
+            except asyncio.TimeoutError:
+                raise NatsTimeout
+
+        async def stop():
+            self.watches.remove(watch)
+        return SimpleNamespace(updates=updates, stop=stop)
+
+
 class FakeNC:
     """Stands in for core.connect(): answers registry.list and d3 run requests, and keeps the job
-    queue (AIJOBS), the result KV (AIRESULTS) and the object store (AIFILES) in memory.
+    queue (AIJOBS), the KVs (AIRESULTS, AIQUEUE) and the object store (AIFILES) in memory.
     fail: {"fetch" | "kv.put" | "object.put": [exceptions]}, one is raised per call.
     d3: result dict, {"_error": str}, "timeout", or a callable(payload) returning one of those."""
     max_payload = 1_000_000
+    is_connected, stats = True, {"reconnects": 0}
 
     def __init__(self, rows=(), d3=None, never=False):
         self.rows, self.d3, self.never, self.sent = list(rows), d3 or {}, never, []
@@ -104,6 +174,7 @@ class FakeNC:
         self.acked, self.fail = [], {}
         self.redelivery, self.hold_fetch = {}, {}  # capability -> count, subject -> Event
         self.delivered, self.unacked, self.fetches = {}, {}, []  # capability -> count; (capability, timeout)
+        self.kv, self.lines = _KV(self, self.results, "kv"), _KV(self, {}, "line")
 
     @staticmethod
     def row(capability, state, machine="m1", age=1.0, actions=()):
@@ -144,17 +215,20 @@ class FakeNC:
 
     # ---- JetStream ----
     async def jetstream_and_kv(self, nc):
-        return self, SimpleNamespace(put=self._kv_put, get=self._kv_get)
+        return self, self.kv
 
-    async def _kv_put(self, key, value):
-        self._maybe_fail("kv.put")
-        self._fits(value)
-        self.results[key] = value
+    async def create_key_value(self, config):  # AIQUEUE: hub/line.py makes it itself
+        return self.lines
 
-    async def _kv_get(self, key):
-        if key not in self.results:
-            raise KeyNotFoundError
-        return SimpleNamespace(value=self.results[key])
+    async def get_last_msg(self, stream, subject):
+        pattern = _KV.pattern(subject.split(".", 2)[2])  # $KV.<bucket>.<key>
+        found = [seq for key, seq in self.lines.last.items() if pattern.fullmatch(key)]
+        if not found:
+            raise NotFoundError(code=404, err_code=10037)
+        return SimpleNamespace(seq=max(found))
+
+    async def stream_info(self, stream):
+        return SimpleNamespace(state=SimpleNamespace(last_seq=self.lines.seq))
 
     async def pull_subscribe(self, subject, durable, config=None):
         self.consumers.add(durable)
@@ -179,7 +253,7 @@ class FakeNC:
                 self.unacked[durable] -= 1
                 self.acked.append(core.dec(data)["id"])
             return [SimpleNamespace(data=data, ack=ack)]
-        return SimpleNamespace(fetch=fetch)
+        return SimpleNamespace(fetch=fetch, unsubscribe=_nothing)
 
     async def consumer_info(self, stream, durable):
         if durable not in self.consumers:

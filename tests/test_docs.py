@@ -115,7 +115,7 @@ def test_401_points_at_the_docs(env):
 
 JOB = "0" * 32
 D3 = {("POST", "/v1/systemone"), ("GET", "/health")}  # d3_gateway's, not in ROUTES
-UI_PATHS = {"/", "/ui/app.js", "/ui/app.css", "/ui/try.js", "/ui/try.css"}
+UI_PATHS = {"/", "/ui/app.js", "/ui/app.css", "/ui/fonts/fonts.css", "/ui/fonts/OFL.txt", "/ui/fonts/a-400.woff2"}
 DOC_PATHS = set(PATHS) | UI_PATHS  # served pages and documents, not API: openapi.json need not list them
 SERVED = {(m, p) for methods, paths in (
     ("POST", ["/v1/chat/completions", "/v1/responses", "/v1/messages", "/v1/images/generations", "/v1/videos",
@@ -123,7 +123,11 @@ SERVED = {(m, p) for methods, paths in (
               "/v1/audio/speech", "/v1/embeddings"]),
     ("GET HEAD", [f"/v1/videos/{JOB}", f"/v1/videos/{JOB}/content", f"/v1/images/tasks/{JOB}",
                   f"/v1/images/tasks/{JOB}/content"]),
-    ("GET", ["/v1/media/abc.png", "/v1/models", f"/v1/jobs/{JOB}", *DOC_PATHS]),
+    ("GET", ["/v1/media/abc.png", "/v1/models", f"/v1/jobs/{JOB}", "/v1/hub", "/v1/machines", "/v1/queue",
+             *DOC_PATHS]),
+    ("DELETE", [f"/v1/jobs/{JOB}"]),
+    ("PATCH", [f"/v1/admin/machines/{JOB}"]),
+    ("POST GET DELETE", ["/v1/admin/invite"]),
 ) for m in methods.split() for p in paths} | D3
 
 

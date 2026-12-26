@@ -36,6 +36,17 @@ def test_extra_hosts_from_the_environment(monkeypatch):
     assert router.base_url(["hub.lan:8131"], SOCK) == "http://hub.lan:8131"
 
 
+def test_the_magicdns_name_of_this_machine_is_a_known_name(monkeypatch):
+    asked = []
+    monkeypatch.setattr(router, "_names", None)
+    monkeypatch.setattr(router.core, "addresses",
+                        lambda: asked.append(1) or ["192.168.1.50", "100.64.0.1", "PC-A.tail0000.ts.net"])
+    for _ in range(2):
+        assert router.base_url(["pc-a.tail0000.ts.net:8131"], SOCK) == "http://pc-a.tail0000.ts.net:8131"
+    assert router.base_url(["pc-b.tail0000.ts.net:8131"], SOCK) == "http://192.168.1.50:8131" and len(asked) == 1
+    router._names = None  # not left for the next test
+
+
 OLD = "http://192.168.1.30:8131/v1/media/a.png"
 
 

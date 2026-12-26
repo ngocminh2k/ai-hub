@@ -1,8 +1,11 @@
-﻿"""Registry: remembers heartbeats, offline after TTL seconds of silence, answers <REG>.list."""
-import asyncio, ipaddress, select, socket, sys, time
-from . import core
+﻿"""Registry: remembers heartbeats, offline after TTL seconds of silence, answers <REG>.list.
+AI_HUB_LAN=0: nothing is announced and UDP 5353 is not touched (the app, when the firewall was refused)."""
+import asyncio, ipaddress, os, select, socket, sys, time
+from . import appchannel, core, handover
 
 PORT = 8131
+# what a machine says about itself in its heartbeat and GET /v1/machines passes on
+MACHINE_FIELDS = ("name", "os", "version", "gpu", "ram_mb", "disk_free_mb", "accept_installs", "via")
 # Windows asks A and AAAA and gives up after 2.7 s: an empty or NSEC answer fails the whole lookup and no AAAA
 # answer costs the full 2.7 s. So AAAA gets an address nobody has; Windows tries the IPv4 one first.
 _NOBODY = socket.inet_pton(socket.AF_INET6, "fd61:6968:7562::1")
@@ -43,6 +46,8 @@ def listen(ip):
         s = socket.socket(family, socket.SOCK_DGRAM)
         socks[s] = group
         s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)  # Windows and browsers use the port too
+        if sys.platform == "darwin":  # macOS's own mDNS holds 5353: sharing takes this. Not tried on a Mac
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
         return s
     try:
         s, card = udp(socket.AF_INET, ("224.0.0.251", 5353)), socket.inet_aton(ip)
@@ -122,29 +127,70 @@ async def announce(interval=30, ip=None, make=None):
 class Registry:
     def __init__(self, nc, ttl=30, reg=core.REG):
         self.nc, self.ttl, self.reg, self.t = nc, ttl, reg, {}
+        self.machines = {}  # machine id -> its last beat, and the run ids seen for it
 
     async def start(self):
         async def on_ann(m):
-            d = core.dec(m.data)
-            self.t[(d["machine"], d["capability"])] = {**d, "seen": time.time()}  # receive time: no clock skew
+            d = core.dec(m.data)  # by machine id when there is one: two machines may share a name
+            key = (d.get("machine_id") or d["machine"], d["capability"])
+            if d.get("machine_id") and key not in self.t:  # what this PC said by name before it was updated
+                self.t.pop((d["machine"], d["capability"]), None)
+            self.t[key] = {**d, "seen": time.time()}  # receive time: no clock skew
         async def on_list(m):
             now = time.time()
             rows = [{"machine": r["machine"], "capability": r["capability"],
                      "state": r["state"] if now - r["seen"] <= self.ttl else "offline",
                      "actions": r["actions"], "age": round(now - r["seen"], 1),
                      "vram_total_mb": r.get("vram_total_mb"), "vram_free_mb": r.get("vram_free_mb"),
-                     "device": r.get("device")}  # old workers: None
+                     "device": r.get("device"), "vram_mb": r.get("vram_mb"),  # old workers: None
+                     **{k: r[k] for k in ("machine_id", "install_id", "queue", "run_seconds") if r.get(k)}}  # if said
                     for r in self.t.values()]
             await m.respond(core.enc(sorted(rows, key=lambda r: (r["capability"], r["machine"]))))
+        async def on_machine(m):
+            # A run id is new at every start of a worker. One that comes back after another was seen means two
+            # machines run with one id (a copied folder): a restart only ever goes one way.
+            d, now = core.dec(m.data), time.time()
+            seen = self.machines.get(d["id"], {"beat": d, "past": set(), "returned": float("-inf")})
+            if d["run_id"] != seen["beat"]["run_id"]:
+                if d["run_id"] in seen["past"]:
+                    seen["returned"] = now
+                seen["past"].add(seen["beat"]["run_id"])  # ponytail: one entry per restart, gone with the registry
+            self.machines[d["id"]] = {**seen, "beat": d, "seen": now}
+        async def on_machines(m):
+            now = time.time()
+            rows = [{"id": mid, **{k: x["beat"].get(k) for k in MACHINE_FIELDS},
+                     "online": now - x["seen"] <= self.ttl, "age": round(now - x["seen"], 1),
+                     "duplicate_id": now - x["returned"] <= self.ttl}
+                    for mid, x in self.machines.items()]
+            await m.respond(core.enc(sorted(rows, key=lambda r: (str(r["name"]), r["id"]))))
         self.subs = [await self.nc.subscribe(f"{self.reg}.announce", cb=on_ann),
-                     await self.nc.subscribe(f"{self.reg}.list", cb=on_list)]
+                     await self.nc.subscribe(f"{self.reg}.list", cb=on_list),
+                     await self.nc.subscribe(f"{self.reg}.machine", cb=on_machine),
+                     await self.nc.subscribe(f"{self.reg}.machines", cb=on_machines)]
 
 
 async def main():
-    nc = await core.connect()
+    if handover.retired():  # before connecting: it would answer beside the registry of the hub
+        sys.exit(handover.CHANGED)
+    app = appchannel.Channel() if "--app" in sys.argv[1:] else None  # started by the desktop app
+    nc = await app.connect() if app else await core.connect()
+    if nc is None:  # told to stop before the hub answered
+        return
+    over = await handover.serve(nc, app=bool(app))  # done: this machine is not the host any more
     await Registry(nc).start()
     print("registry up", flush=True)
-    await announce()  # for as long as the registry runs
+    lan = os.environ.get("AI_HUB_LAN") != "0"
+    if not lan:
+        print(f"not announcing {core.HUB_NAME}: AI_HUB_LAN=0", flush=True)
+    announcing = announce() if lan else asyncio.Event().wait()
+    if not app:
+        return await handover.until(over, announcing)  # for as long as the registry runs
+    await nc.flush()  # ready means it is asked already
+    beacon = asyncio.create_task(announcing)
+    await handover.until(over, app.serve(nc))
+    beacon.cancel()
+    await asyncio.gather(beacon, return_exceptions=True)
+    await nc.close()
 
 
 if __name__ == "__main__":

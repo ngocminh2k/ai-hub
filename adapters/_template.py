@@ -9,6 +9,9 @@ class Adapter:
     capability = "muq"            # the name callers use: python -m hub run muq <action> ...
     actions = ["score"]           # shown in `hub list`
     vram_mb = None                # measured peak VRAM in MB. None: never held back for VRAM, never unloaded
+    whole_card = False            # True: loaded only when no other model of this machine runs or is loaded
+    late = None                   # when run() raised but the model still computes: a future or task that ends when it
+    #                               is done. No other job starts before that, for an hour at most
     device = None                 # "cuda" or "cpu" while the model is loaded, as the model itself reports it; else None
 
     async def state(self):

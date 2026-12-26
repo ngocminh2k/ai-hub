@@ -3,7 +3,8 @@
 # SIM_MODE 'normal': Stop/Start are refused with a non-terminating error. SIM_NOSTART: a task that will not start.
 $null = New-Module -Name FakeTasks -ScriptBlock {
   $all = Get-Content -LiteralPath $env:SIM_TASKS -Raw | ConvertFrom-Json
-  function Proc($t) { Get-CimInstance Win32_Process -Filter "Name='cmd.exe'" | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($t.Mark) } }
+  # the folder too: a second test run on this PC has tasks with the same marks
+  function Proc($t) { Get-CimInstance Win32_Process -Filter "Name='cmd.exe' OR Name='powershell.exe'" | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($t.Mark) -and $_.CommandLine.Contains($t.Dir) } }
   function Get-ScheduledTask { [CmdletBinding()] param($TaskName, $TaskPath)
     foreach ($t in $all) { if (-not $TaskName -or $t.Name -eq $TaskName) {
       [pscustomobject]@{ TaskName = $t.Name; TaskPath = '\'; State = $(if ($t.Disabled) { 'Disabled' } elseif (Proc $t) { 'Running' } else { 'Ready' })
@@ -20,8 +21,11 @@ $null = New-Module -Name FakeTasks -ScriptBlock {
     $t = $all | Where-Object Name -eq $n
     if ($t -and $env:SIM_NOSTART -ne $n) { Start-Process -FilePath $t.Exe -ArgumentList $t.Args -WorkingDirectory $t.Dir -WindowStyle Hidden } }
   function Register-ScheduledTask { [CmdletBinding()] param([Parameter(Position=0)]$TaskName, [switch]$Force, $Action, $Settings, $Trigger)
-    Add-Content -LiteralPath $env:SIM_LOG "Register $TaskName" }
-  function New-ScheduledTaskAction { [CmdletBinding()] param($Execute, $WorkingDirectory, $Argument) Add-Content -LiteralPath $env:SIM_LOG "Action $Execute $Argument" }
+    Add-Content -LiteralPath $env:SIM_LOG "Register $TaskName"
+    $script:all = @($all) + [pscustomobject]@{ Name = $TaskName; Exe = $Action.Exe; Args = $Action.Args; Dir = $Action.Dir; Mark = 'run-worker.ps1' }
+    ConvertTo-Json -InputObject @($all) | Set-Content -LiteralPath $env:SIM_TASKS -Encoding UTF8 }  # the next paste finds it
+  function New-ScheduledTaskAction { [CmdletBinding()] param($Execute, $WorkingDirectory, $Argument) Add-Content -LiteralPath $env:SIM_LOG "Action $Execute $Argument"
+    [pscustomobject]@{ Exe = $Execute; Args = $Argument; Dir = $WorkingDirectory } }
   function New-ScheduledTaskSettingsSet { [CmdletBinding()] param($ExecutionTimeLimit, [switch]$AllowStartIfOnBatteries, [switch]$DontStopIfGoingOnBatteries, $RestartCount, $RestartInterval) }
   function New-ScheduledTaskTrigger { [CmdletBinding()] param([switch]$AtLogOn, $User) }
 } | Import-Module -Global -Force -PassThru

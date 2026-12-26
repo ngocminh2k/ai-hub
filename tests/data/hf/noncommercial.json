@@ -1,0 +1,72 @@
+{
+ "repo": "bartowski/aya-expanse-8b-GGUF",
+ "commit": "f9d62ed0c58e6f2ae17975df990b1b8a4013b596",
+ "note": "public answer of /api/models/bartowski/aya-expanse-8b-GGUF/revision/main?blobs=true, fetched 2026-12-27 without a token; unused fields removed, file list cut",
+ "body": {
+  "id": "bartowski/aya-expanse-8b-GGUF",
+  "author": "bartowski",
+  "sha": "f9d62ed0c58e6f2ae17975df990b1b8a4013b596",
+  "private": false,
+  "gated": false,
+  "pipeline_tag": "text-generation",
+  "tags": [
+   "base_model:CohereLabs/aya-expanse-8b",
+   "base_model:quantized:CohereLabs/aya-expanse-8b",
+   "license:cc-by-nc-4.0"
+  ],
+  "config": {},
+  "cardData": {
+   "license": "cc-by-nc-4.0"
+  },
+  "gguf": {
+   "architecture": "command-r",
+   "context_length": 8192
+  },
+  "siblings": [
+   {
+    "rfilename": "README.md",
+    "size": 10558
+   },
+   {
+    "rfilename": "aya-expanse-8b-IQ4_XS.gguf",
+    "size": 4600327872,
+    "lfs": {
+     "sha256": "0a356b02a1106152c26ecf2a550390ab602f2a165b6e1240298ba6bf808c2697",
+     "size": 4600327872
+    }
+   },
+   {
+    "rfilename": "aya-expanse-8b-Q4_K_M.gguf",
+    "size": 5056982720,
+    "lfs": {
+     "sha256": "9592bad943fe56cf93200286a0a4b00a158cd84a408f227b9978ec5879002fb8",
+     "size": 5056982720
+    }
+   },
+   {
+    "rfilename": "aya-expanse-8b-Q8_0.gguf",
+    "size": 8541073088,
+    "lfs": {
+     "sha256": "75e5bfef4bee065bf07903ad941cac35a2809ecd84baba098f5307645655c22d",
+     "size": 8541073088
+    }
+   },
+   {
+    "rfilename": "aya-expanse-8b-f16.gguf",
+    "size": 16067227072,
+    "lfs": {
+     "sha256": "a99b28badc2d3813f82131e2ebc70ee4afad017b58c0920e4de4a63777d34ab3",
+     "size": 16067227072
+    }
+   },
+   {
+    "rfilename": "aya-expanse-8b.imatrix",
+    "size": 4988170,
+    "lfs": {
+     "sha256": "40f17fcab4c7bf1faace63cfffb8bfcbcf49d10d21c5f9c4dad747b64774912c",
+     "size": 4988170
+    }
+   }
+  ]
+ }
+}

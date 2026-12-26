@@ -1,6 +1,7 @@
 """join.ps1, run by the very line that invite prints, on a throwaway hub. The ScheduledTasks commands are a test
 double (faketasks.ps1) inside the packed script: no test here can create, stop or start a real task."""
 import asyncio, contextlib, json, os, re, shutil, subprocess, threading, time
+from pathlib import Path
 
 import pytest
 
@@ -14,9 +15,18 @@ WORKTREE = pairing.ROOT
 windows = pytest.mark.skipif(os.name != "nt", reason="join.ps1 is for Windows")
 
 
+UV = shutil.which("uv")  # stands in for the pinned one: the tests download nothing
+
+
 def test_join_script_is_ascii_with_one_placeholder():
     text = (WORKTREE / "join.ps1").read_bytes().decode("ascii")
-    assert text.count("__ZIP_SHA256__") == 1
+    assert text.count("__ZIP_SHA256__") == 1 and text.count("__UV_SHA256__") == 1
+
+
+def test_join_script_needs_no_python_and_no_winget():
+    text = (WORKTREE / "join.ps1").read_text(encoding="ascii")
+    assert "winget" not in text and "Find-Python" not in text and "pip install" not in text.replace("uv pip install", "")
+    assert "PythonCore" not in text
 
 
 @pytest.fixture(scope="module")
@@ -75,7 +85,10 @@ def lan(isolated_hub, monkeypatch, package):
     """A throwaway hub: TLS NATS with JetStream, registry and /health -> (start an invite, hub cert, announce)."""
     for name in ("AI_HUB_URL", "AI_HUB_TOKEN_FILE", "AI_ROUTER_KEY_FILE"):
         monkeypatch.delenv(name, raising=False)
+    if not UV:
+        pytest.skip("no uv")
     monkeypatch.setattr(pairing, "ROOT", package)
+    monkeypatch.setattr(pairing, "uv_exe", lambda: Path(UV))
     port = free_port()
     conf = make_hub(isolated_hub, port)
     store = str(isolated_hub / "js").replace("\\", "/")
@@ -134,7 +147,8 @@ def lan(isolated_hub, monkeypatch, package):
 
 
 def user_env(profile, **extra):
-    env = {**os.environ, "USERPROFILE": str(profile), "HOME": str(profile), "PIP_NO_INDEX": "1",
+    env = {**os.environ, "USERPROFILE": str(profile), "HOME": str(profile), "PIP_NO_INDEX": "1", "UV_OFFLINE": "1",
+           "UV_CACHE_DIR": str(profile.parent / "uv-cache"), "UV_PYTHON_DOWNLOADS": "never",
            "PYTHONIOENCODING": "utf-8", "SIM_TASKS": str(profile / "tasks.json"), "SIM_LOG": str(profile / "log.txt"),
            "SIM_MODE": "elevated", **extra}
     for name in ("D3_ENV_FILE", "D3_START_CMD"):
@@ -157,11 +171,11 @@ def calls(profile):
 
 
 def tree(folder):
-    """Every file below `folder` with its bytes; the junction is not entered."""
+    """Every file below `folder` with its bytes; the junction is not entered, and a running worker holds its lock."""
     found = {}
     for root, dirs, names in os.walk(folder):
         dirs[:] = [d for d in dirs if not os.path.isjunction(os.path.join(root, d))]
-        for n in names:
+        for n in set(names) - {"worker.lock"}:
             p = os.path.join(root, n)
             found[os.path.relpath(p, folder).replace("\\", "/")] = open(p, "rb").read()
     return found
@@ -188,6 +202,7 @@ def test_join_updates_an_old_install_twice_then_refuses_a_dead_code(lan, pc, pac
         assert rc == 0, out
         assert inv.used and "This PC has joined the hub." in out
         assert re.search(r"hub  127\.0\.0\.1:\d+  ok", out) and re.search(r"API  http://\S+  ok", out)
+        assert "is in the hub, with no model yet" in out and ("restarting the workers" in out) == (round_ == 2), out
         assert "API key: not handed over" in out and "-GiveApiKey" in out and TOKEN not in out
         assert (home / "hub" / "core.py").read_bytes() == (package / "hub" / "core.py").read_bytes()
         assert not (home / "hub" / "stale.py").exists() and not (home / "_new").exists()
@@ -223,7 +238,20 @@ def test_join_from_nothing_with_the_router_key(lan, pc, package):
     assert (pc / "ai-hub" / "hub" / "core.py").is_file() and (pc / "ai-hub" / "join.ps1").exists() is False
     assert (pc / ".nats-lan" / "router-key.txt").read_text() == KEY and KEY not in out and TOKEN not in out
     assert "API key: in " in out and not (pc / "ai-hub" / "_new").exists()
-    assert "starting a worker" not in out and calls(pc) == ""  # no model here, so no task
+    # no model here, and still a worker: the hub knows this PC
+    assert "is in the hub, with no model yet" in out and "Register AIHub-Worker" in calls(pc)
+    assert "-Adapters" not in calls(pc)
+
+
+@windows
+def test_the_router_key_is_named_where_ai_hub_dir_put_it(lan, pc):
+    invite, _, _ = lan
+    there = pc / "elsewhere"
+    with invite(api_key=KEY) as (inv, line):
+        rc, out = paste(line, pc, AI_HUB_DIR=str(there))
+    assert rc == 0, out
+    assert (there / "router-key.txt").read_text() == KEY and "API key: in " in out, out
+    assert "\\elsewhere\\router-key.txt" in out.split("API key: in ")[1], out  # the folder of this profile is mangled
 
 
 @windows
@@ -249,6 +277,9 @@ def test_join_changes_nothing_with_a_wrong_package_or_in_the_wrong_place(lan, pc
         key = place(".nats-lan/hub-key.pem")
         refused_("this PC is the hub itself")
         key.unlink()
+        key = place("elsewhere/hub-key.pem")
+        refused_("this PC is the hub itself", AI_HUB_DIR=str(pc / "elsewhere"))
+        key.unlink()
         git = place("ai-hub/.git")
         refused_("is a git folder")
         git.unlink()
@@ -256,6 +287,29 @@ def test_join_changes_nothing_with_a_wrong_package_or_in_the_wrong_place(lan, pc
         refused_("is not an ai-hub folder")
         other.unlink()
         refused_("AI_HUB_URL is set (Process)", AI_HUB_URL="nats://10.0.0.1:4222")
+
+
+@windows
+def test_a_pc_without_an_environment_gets_one_from_uv(lan, tmp_path):
+    """No .venv, no pip, no winget: uv makes it. Offline here, so it stops at the libraries with nothing installed."""
+    invite, _, _ = lan
+    profile = tmp_path / "new"
+    profile.mkdir()
+    with invite() as (inv, line):
+        rc, out = paste(line, profile)
+    assert rc == 1 and "the libraries could not be installed" in out, out
+    assert re.search(r"(?m)^uv = ", (profile / "ai-hub" / ".venv" / "pyvenv.cfg").read_text())
+    assert not inv.used and not (profile / ".nats-lan").exists()
+
+
+@windows
+def test_join_changes_nothing_with_a_wrong_uv(lan, pc):
+    invite, _, _ = lan
+    with invite() as (inv, line):
+        inv.files["/uv.exe"] += b"x"
+        rc, out = paste(line, pc)
+    assert rc == 1 and "wrong file from the hub: nothing was changed" in out, out
+    assert not (pc / "ai-hub" / "_new" / "uv.exe").exists() and inv.started == 0
 
 
 # ---- workers ----

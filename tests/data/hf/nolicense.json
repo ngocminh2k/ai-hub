@@ -1,0 +1,59 @@
+{
+ "repo": "tencent/HY-MT1.5-1.8B-GGUF",
+ "commit": "265b2e615a7dc9b06c435dc878829ad99a512ba2",
+ "note": "public answer of /api/models/tencent/HY-MT1.5-1.8B-GGUF/revision/main?blobs=true, fetched 2026-12-27 without a token; unused fields removed",
+ "body": {
+  "id": "tencent/HY-MT1.5-1.8B-GGUF",
+  "author": "tencent",
+  "sha": "265b2e615a7dc9b06c435dc878829ad99a512ba2",
+  "private": false,
+  "gated": false,
+  "pipeline_tag": "translation",
+  "library_name": "transformers",
+  "tags": [],
+  "config": {},
+  "cardData": {},
+  "gguf": {
+   "architecture": "hunyuan-dense",
+   "context_length": 262144
+  },
+  "siblings": [
+   {
+    "rfilename": ".gitattributes",
+    "size": 1701
+   },
+   {
+    "rfilename": "HY-MT1.5-1.8B-Q4_K_M.gguf",
+    "size": 1133080512,
+    "lfs": {
+     "sha256": "4383ac0c3c8e476de98ff979c2a3f069f8c4fb385e7860cf2d28da896cc477c7",
+     "size": 1133080512
+    }
+   },
+   {
+    "rfilename": "HY-MT1.5-1.8B-Q6_K.gguf",
+    "size": 1474785216,
+    "lfs": {
+     "sha256": "c3819200ab9a79cb29b9a05ce8920e2eb01ae7ce520094fc5b57356494f3c641",
+     "size": 1474785216
+    }
+   },
+   {
+    "rfilename": "HY-MT1.5-1.8B-Q8_0.gguf",
+    "size": 1908528288,
+    "lfs": {
+     "sha256": "6789b06d0902f2f5312c0e1703d56ccbddfcfb6c653d22519b7c720f7db9a98e",
+     "size": 1908528288
+    }
+   },
+   {
+    "rfilename": "License.txt",
+    "size": 16270
+   },
+   {
+    "rfilename": "README.md",
+    "size": 8088
+   }
+  ]
+ }
+}
