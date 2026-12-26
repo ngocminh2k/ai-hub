@@ -382,7 +382,7 @@ Trước khi có mục này: mỗi model một hàng vào trước ra trước, 
 
 **Lời gọi thẳng** (`ai.<tên>.run`, `ai.http.<install_id>`): worker nhận được thì tự ghi một phiếu có `only` là mã máy mình, chờ tới lượt, xong thì xoá. Phiếu này không có thân và không được chạy lại ở máy khác. Người gọi bỏ đi hoặc quá hạn thì worker xoá phiếu. `health` không qua hàng.
 
-**Người gọi:** router lấy `X-AI-Client` (`[A-Za-z0-9._-]`, tối đa 64 ký tự), không có thì địa chỉ nguồn, rồi gửi kèm theo mọi đường. `hub.cli` gửi `AI_HUB_CLIENT` hoặc tên máy, và hạn chờ của nó. Đây là để chia lượt, không phải để xác thực.
+**Người gọi:** router lấy `X-AI-Client` (`[A-Za-z0-9._-]`, tối đa 64 ký tự), không có hoặc sai mẫu thì địa chỉ nguồn, rồi gửi kèm theo mọi đường. `hub.cli` gửi `AI_HUB_CLIENT` hoặc tên máy, và hạn chờ của nó. Đây là để chia lượt, không phải để xác thực.
 
 **Thứ tự ghi:** tạo là dấu `queued` trong `AIRESULTS`, rồi `b`, rồi `t`. Xong là kết quả, rồi xoá `t`, `b`. Huỷ là xoá `t` theo revision (hụt thì 409), rồi ghi kết quả `cancelled`. Hỏi một việc còn dấu mà không còn phiếu: chờ 1 giây rồi đọc lại kết quả một lần, vẫn không có thì `failed` / `lost`.
 
@@ -400,12 +400,16 @@ Trước khi có mục này: mỗi model một hàng vào trước ra trước, 
 
 | API | Thêm |
 |---|---|
-| `POST /v1/jobs` | nhận `deadline_seconds` (1 tới 86400); trả thêm `state`, `ahead`, `wait_seconds` |
+| `POST /v1/jobs` | nhận `deadline_seconds` (1 tới 86400; 409 `not_supported` khi model còn máy bản cũ); trả thêm `state`, `ahead`, `wait_seconds` |
 | `GET /v1/jobs/{id}` | `state`, `ahead`, `wait_seconds` khi chưa xong |
 | `DELETE /v1/jobs/{id}` | 200 đã huỷ; 409 `already_running` hoặc `already_done`; 409 `not_supported` khi việc nằm ở hàng cũ; 404 |
 | `GET /v1/queue` | cần key; `{"data": [{"id", "model", "machine", "caller", "state", "ahead", "wait_seconds", "seconds", "cancellable"}]}`, việc đang chạy trước rồi theo thứ tự sẽ chạy; `seconds` là đã chạy hoặc đã chờ bao lâu; `cancellable` là `false` với lời gọi thẳng và việc đang chạy. Không có nội dung việc |
 
 Nhịp báo model thêm `vram_mb` (số model khai, không có thì `null`); `/v1/models` đưa nó ra cho từng máy để trang vẽ khối.
+
+`/v1/systemone` cũng theo giới hạn chờ này khi D3 dùng hàng mới; mức 3 lời gọi cùng lúc cho mọi chương trình chỉ còn với hàng cũ.
+
+Hai file riêng để hai việc không sửa chung một file: `gateway/models_admin.py` (mục 13) và `hub/serve.py` (mục 11).
 
 Chưa làm: mức ưu tiên, huỷ việc đang chạy, từ chối văn bản quá dài (phải đo trên D3 trước mới biết ngưỡng).
 

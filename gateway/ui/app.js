@@ -1,19 +1,26 @@
-// Shell of the AI Hub page: login, overview, model list. "Dùng thử" lives in try.js.
-import { mountTry } from "/ui/try.js";
+// Shell of the AI Hub page: login, what the hub says, and the list of models. The overview is in overview.js,
+// "Dùng thử" in try.js.
+import { $, button, clock, el, icon, keyOf, labels, paint, shelf, since, svg, tone, wipe } from "./lib.js";
+import { mountOverview } from "./overview.js";
+import { mountTry } from "./try.js";
 
 const STORE = "aihub.key";
 const POLL_MS = 10000;
+const BUSY_MS = 3000; // while something runs or waits
 const SILENT_S = 30;
-const TABS = ["tong-quan", "model", "dung-thu"];
+const VIEWS = ["tong-quan", "model", "dung-thu"];
 const KINDS = {
   chat: "Chat", image: "Tạo ảnh", video: "Tạo video", stt: "Chép lời", tts: "Đọc thành tiếng",
-  embedding: "Embedding", decision: "Quyết định (D3)", local: "Chạy trên máy trong LAN",
+  embedding: "Embedding", decision: "Quyết định", local: "Nhạc",
+};
+const WHAT = { // of the music models this repo has adapters for
+  "moss-music": "Mô tả nhạc", "muq-eval": "Chấm điểm nhạc", audiobox: "Chấm điểm nhạc",
+  music2emotion: "Cảm xúc của nhạc", "clap-mood": "Tâm trạng của nhạc",
 };
 const TRYABLE = ["chat", "image", "video", "stt", "decision", "local"];
 const SOURCES = {
-  "9router": ["9router", "Chat, ảnh và chép lời qua 9router đang thiếu.", "Mở lại 9router trên máy chủ."],
-  "muse-studio": ["muse-studio", "Model Muse và Flow đang thiếu.", "Kiểm tra Docker và container muse2api trên máy chủ."],
-  hub: ["Hub trong LAN", "Model chạy trên các máy đang thiếu.", "Kiểm tra dịch vụ NATS trên máy chủ."],
+  "9router": ["9router", "Model chat, ảnh và chép lời của nhiều nhà cung cấp", "Mở lại 9router trên máy chủ."],
+  "muse-studio": ["Muse và Flow", "Tạo ảnh và video", "Mở lại Muse trên máy chủ."],
 };
 // The router remembers the Flow list.
 const DELAY = "Thay đổi có thể mất tới 5 phút mới hiện ở đây.";
@@ -21,51 +28,32 @@ const REASONS = {
   proxy_failed: ["Proxy hỏng, các tài khoản đã bị tắt.", "Mở trang Muse và Flow trên máy chủ, sửa proxy rồi bật lại tài khoản."],
   no_account: ["Không có tài khoản nào đang bật.", "Mở trang Muse và Flow trên máy chủ, thêm hoặc bật một tài khoản."],
   no_profile: ["Chưa chọn tài khoản Flow.", `Mở trang Muse và Flow trên máy chủ và chọn tài khoản Flow. ${DELAY}`],
-  bridge_down: ["Bộ trợ Flow trên máy chủ không trả lời.", `Trên máy chủ, bấm "Khởi động lại bridge" trong menu của biểu tượng AI Hub cạnh đồng hồ. ${DELAY}`],
-  no_heartbeat: ["Máy không còn báo về hub.", "Kiểm tra máy đã bật, cùng mạng LAN và chương trình worker đang chạy."],
-  stopped: ["Model đang tắt trên máy.", "Bật lại dịch vụ của model trên máy đó."],
+  bridge_down: ["Bộ trợ Flow trên máy chủ không trả lời.", `Khởi động lại bộ trợ Flow trên máy chủ. ${DELAY}`],
+  no_heartbeat: ["Máy không còn báo về hub.", "Kiểm tra máy đó đã bật, có mạng và đang mở AI Hub."],
+  stopped: ["Model đang tắt trên máy.", "Bật lại model trên máy đó."],
 };
-const STATES = { ready: ["sẵn sàng", "ok"], busy: ["đang bận", "warn"], loadable: ["nạp khi gọi"], offline: ["không dùng được", "off"] };
-
-const $ = (id) => document.getElementById(id);
-
-function el(tag, props, ...children) {
-  const node = document.createElement(tag);
-  for (const [key, value] of Object.entries(props || {})) {
-    if (value === null || value === undefined) continue;
-    if (key === "class") node.className = value;
-    else if (key === "dataset") Object.assign(node.dataset, value);
-    else if (key.startsWith("on")) node.addEventListener(key.slice(2).toLowerCase(), value);
-    else if (key in node && key !== "list" && key !== "form") node[key] = value;
-    else node.setAttribute(key, value);
-  }
-  node.append(...children.flat(Infinity).filter((c) => c !== null && c !== undefined && c !== false));
-  return node;
-}
-
-// Replace only when the text differs, so polling neither moves focus nor repeats announcements.
-function paint(box, ...nodes) {
-  const next = el("div", null, nodes);
-  if (box.dataset.seen === next.textContent) return;
-  box.dataset.seen = next.textContent;
-  box.replaceChildren(...next.childNodes);
-}
-
-const clock = (date) => date.toLocaleTimeString("vi-VN");
+const STATUS = { ready: ["Sẵn sàng", "ok"], busy: ["Đang bận", "warn"], loadable: ["Nạp khi gọi", "soft"], offline: ["Không dùng được", "bad"] };
 
 let key = "";
 let epoch = 0; // bumped on logout so late answers are dropped
 let models = [];
 let sources = {};
-let health = null; // last good registry
-let healthAt = null;
-let healthProblem = ""; // "page" | "nats"
+let notInstalled = [];
+let modelsAt = null; // when the full list was last read
+let modelsFailed = false;
 let tryUi = null;
+let overview = null;
 let timer = 0;
-let polling = false;
+let polling = null;
 let checking = null;
 let again = false;
+let wantInvite = false;
+const asked = new Set(); // models that made the page read the full list again
+const openKinds = new Set();
 const tabs = new BroadcastChannel("aihub");
+const fresh = () => ({ machines: null, queue: null, hub: null, health: null, healthAt: null, problem: "", addrs: [] });
+// What the overview shows. problem: "page" when the router does not answer, "nats" when only the hub behind it does not.
+const state = { ...fresh(), name: $("hub").textContent };
 
 // ---- data ----
 
@@ -76,242 +64,306 @@ async function api(path, options = {}) {
   const res = await fetch(path, { ...options, headers });
   if (mine !== epoch) throw new Error("Đã đăng xuất");
   if (res.status === 401) {
-    logout("Key không đúng hoặc đã đổi. Nhập lại key.");
+    logout("Key không đúng hoặc đã đổi. Mở link đăng nhập mới, hoặc nhập lại key.");
     throw new Error("Key không đúng");
   }
   return res;
+}
+
+const lan = (m) => Array.isArray(m.machines);
+
+// A machine that went silent says nothing about its models: what was in its memory when it left is remembered.
+function remember(next, before) {
+  const was = new Map(before.filter(lan).flatMap((m) => m.machines.map((on) => [`${m.id} ${on.machine_id || on.machine}`, on])));
+  for (const m of next.filter(lan))
+    for (const on of m.machines) {
+      const old = was.get(`${m.id} ${on.machine_id || on.machine}`);
+      on.loaded = on.state === "ready" || on.state === "busy" || (on.reason === "no_heartbeat" && Boolean(old?.loaded));
+    }
 }
 
 async function fetchModels() {
   const res = await api("/v1/models", { signal: AbortSignal.timeout(60000) });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const body = await res.json();
+  remember(body.data, models);
   models = body.data;
   sources = body.sources || {};
-  $("checked").textContent = `Kiểm tra đầy đủ lúc ${clock(new Date())}`;
+  notInstalled = body.not_installed || [];
+  modelsAt = new Date();
 }
 
-// Full check. Only on login, on the button and after a failed try: it can open a browser on the hub.
+// Full check. Only on login, on the button, for a new model and after a failed try: it can open a browser on the hub.
 function recheck() {
   if (checking) {
     again = true;
     return checking;
   }
   const mine = epoch;
+  again = false;
   $("recheck").disabled = true;
   checking = (async () => {
     try {
       do {
         again = false;
         await fetchModels();
-        $("problem").textContent = "";
-        renderModels();
-        renderOverview();
-        tryUi?.update();
+        modelsFailed = false;
       } while (again && mine === epoch);
     } catch {
-      if (mine === epoch) $("problem").textContent = `Không kiểm tra lại được lúc ${clock(new Date())}. Danh sách đang hiện là của lần trước.`;
+      if (mine === epoch) modelsFailed = true;
     } finally {
       checking = null;
       $("recheck").disabled = false;
+      if (mine !== epoch) {
+        if (key) recheck(); // logged in again meanwhile
+      } else if (key) {
+        $("checked").textContent = modelsAt ? `Danh sách model lúc ${clock(modelsAt)}` : "";
+        render();
+        tryUi?.update();
+      }
     }
   })();
   return checking;
 }
 
-async function poll() {
-  clearTimeout(timer);
-  if (polling || !key || document.hidden) return;
-  polling = true;
-  const mine = epoch;
-  let problem = "";
-  let registry = null;
+const read = async (path, wanted) => {
   try {
-    const res = await fetch("/health", { signal: AbortSignal.timeout(8000) });
-    const body = await res.json();
-    if (res.ok && Array.isArray(body.registry)) registry = body.registry;
-    else problem = res.status === 503 ? "nats" : "page";
-  } catch {
-    problem = "page";
-  }
-  polling = false;
-  if (mine !== epoch) return poll();
-  if (registry) {
-    health = registry;
-    healthAt = new Date();
-    sources.hub = "ready";
-    if (syncHub(registry)) {
-      renderModels();
-      tryUi?.update();
-    }
-  }
-  healthProblem = problem;
-  renderOverview();
+    const res = await api(path, { signal: AbortSignal.timeout(8000) });
+    const body = res.ok ? await res.json() : null;
+    return wanted(body) ?? null;
+  } catch { return null; }
+};
+
+function poll() {
   clearTimeout(timer);
-  if (!document.hidden) timer = setTimeout(poll, POLL_MS);
+  if (!key || document.hidden) return Promise.resolve();
+  const mine = epoch;
+  polling ||= look().finally(() => {
+    polling = null;
+    clearTimeout(timer);
+    if (mine !== epoch) return poll(); // logged in again meanwhile
+    if (key && !document.hidden) timer = setTimeout(poll, state.queue?.length ? BUSY_MS : POLL_MS);
+  });
+  return polling;
 }
 
-// ---- overview ----
-
-const silent = (row) => row.age > SILENT_S;
-const stateOf = (row) => (silent(row) ? "offline" : row.state);
-const since = (s) => (s < 60 ? `${Math.round(s)} giây` : s < 3600 ? `${Math.floor(s / 60)} phút` : s < 86400 ? `${Math.floor(s / 3600)} giờ` : `${Math.floor(s / 86400)} ngày`);
-const gb = (mb) => (mb / 1024).toLocaleString("vi-VN", { maximumFractionDigits: 1 });
-
-const lan = (m) => m.kind === "local" || m.kind === "decision";
-
-// Brings the LAN models up to date from /health, with the router's rules (_hub_models in router.py).
-// True when something the Model tab or "Dùng thử" shows has changed.
-function syncHub(rows) {
-  const caps = new Map(models.filter(lan).map((m) => [m.id, []]));
-  for (const r of [...rows].sort((a, b) => a.machine.localeCompare(b.machine))) {
-    const state = stateOf(r);
-    const entry = { machine: r.machine, state, vram_total_mb: r.vram_total_mb, vram_free_mb: r.vram_free_mb, device: r.device };
-    if (state === "offline") entry.reason = silent(r) ? "no_heartbeat" : "stopped";
-    caps.set(r.capability, [...(caps.get(r.capability) || []), entry]);
+async function look() {
+  const mine = epoch;
+  const health = async () => {
+    try {
+      const res = await fetch("/health", { signal: AbortSignal.timeout(8000) });
+      const body = await res.json();
+      return res.ok && Array.isArray(body.registry) ? body.registry : res.status === 503 ? "nats" : "page";
+    } catch { return "page"; }
+  };
+  const [rows, machines, queue, hub] = await Promise.all([
+    health(),
+    read("/v1/machines", (b) => (Array.isArray(b?.machines) ? b : null)),
+    read("/v1/queue", (b) => (Array.isArray(b?.data) ? b.data : null)),
+    state.hub || read("/v1/hub", (b) => b),
+  ]);
+  if (mine !== epoch) return;
+  state.hub = hub;
+  state.problem = typeof rows === "string" ? rows : "";
+  if (!state.problem) {
+    state.healthAt = new Date();
+    state.queue = queue;
+    if (machines) state.machines = machines.machines;
+    if (machines?.addrs?.length) state.addrs = machines.addrs;
+    sources.hub = "ready";
+    if (syncHub(rows)) tryUi?.update();
   }
+  render();
+  if (!modelsAt && !checking && !state.problem) recheck();
+}
+
+// Brings the LAN models up to date from /health, with the router's rules (_hub_models in router.py). What /health does
+// not say (memory of the model, id of the machine) stays as the full list gave it. True when the state of one changed.
+function syncHub(rows) {
+  if (!modelsAt) return false;
   const shown = () => JSON.stringify(models.filter(lan).map((m) => [m.id, m.status, m.reason]));
   const before = shown();
+  const caps = new Map(models.filter(lan).map((m) => [m.id, []]));
+  for (const r of [...rows].sort((a, b) => a.machine.localeCompare(b.machine))) caps.set(r.capability, [...(caps.get(r.capability) || []), r]);
+  const next = [];
   for (const [id, found] of caps) {
-    const at = models.findIndex((m) => lan(m) && m.id === id);
+    const model = models.find((m) => lan(m) && m.id === id);
+    const left = [...(model?.machines || [])];
+    const machines = found.map((r) => {
+      const at = left.findIndex((on) => on.machine === r.machine); // two of one name keep their order
+      const known = at < 0 ? {} : left.splice(at, 1)[0];
+      if (at < 0 && !asked.has(`${id} ${r.machine}`)) {
+        asked.add(`${id} ${r.machine}`);
+        recheck();
+      }
+      const silent = r.age > SILENT_S;
+      const now = silent ? "offline" : r.state;
+      return { ...known, machine: r.machine, state: now, reason: now === "offline" ? (silent ? "no_heartbeat" : "stopped") : undefined,
+        age: r.age, vram_total_mb: r.vram_total_mb, vram_free_mb: r.vram_free_mb, device: r.device };
+    });
     // A capability that left the registry stays listed, as silent.
-    const machines = found.length ? found : (models[at].machines || []).map((m) => ({ ...m, state: "offline", reason: "no_heartbeat" }));
+    if (!machines.length) machines.push(...left.map((on) => ({ ...on, state: "offline", reason: "no_heartbeat" })));
     const status = ["ready", "busy", "loadable"].find((s) => machines.some((m) => m.state === s)) || "offline";
-    const kind = id === "d3" ? "decision" : "local";
-    const model = { id, object: "model", kind, status, endpoint: kind === "decision" ? "/v1/systemone" : "/v1/jobs", machines };
-    if (status === "offline") model.reason = machines.some((m) => m.reason === "stopped") ? "stopped" : "no_heartbeat";
-    if (at < 0) models.push(model);
-    else models[at] = model;
+    const kind = model?.kind || (id === "d3" ? "decision" : "local");
+    next.push({ endpoint: kind === "decision" ? "/v1/systemone" : "/v1/jobs", object: "model", ...model, id, kind, status, machines,
+      reason: status === "offline" ? (machines.some((m) => m.reason === "stopped") ? "stopped" : "no_heartbeat") : undefined });
   }
+  remember(next, models);
+  models = [...models.filter((m) => !lan(m)), ...next];
   return shown() !== before;
 }
 
-function machinesOf(rows) {
-  const map = new Map();
-  for (const row of rows) map.set(row.machine, [...(map.get(row.machine) || []), row]);
-  return [...map].map(([name, list]) => ({ name, list, lost: list.every(silent), age: Math.min(...list.map((r) => r.age)) }))
-    .sort((a, b) => a.name.localeCompare(b.name));
-}
+const machines = () => shelf(state.machines, models);
 
-function reasonCodes(model) {
-  const codes = model.reason ? [model.reason] : (model.machines || []).map((m) => m.reason).filter(Boolean);
-  return [...new Set(codes)];
-}
+// ---- the state in one sentence ----
+
+const reasonCodes = (model) => [...new Set(model.reason ? [model.reason] : (model.machines || []).map((m) => m.reason).filter(Boolean))];
 const reasonText = (model) => reasonCodes(model).map((c) => (Object.hasOwn(REASONS, c) ? REASONS[c][0] : c)).join(" ") || "Không rõ lý do.";
 const nextStep = (codes) => codes.filter((c) => Object.hasOwn(REASONS, c)).map((c) => REASONS[c][1]).join(" ")
   || "Xem mã lý do này trong tài liệu API hoặc nhật ký trên máy chủ.";
 
-function attentionItems() {
+function attention(list) {
   const items = [];
-  const add = (title, why, todo) => items.push({ title, why, todo });
-  const old = health ? "Số liệu máy đang hiện là số cũ." : "";
-  if (healthProblem === "page") add("Không liên lạc được với AI Hub", old, "Kiểm tra máy chủ đang bật và bạn đang ở cùng mạng LAN. Trang tự thử lại.");
-  const natsDown = healthProblem === "nats" || (!healthProblem && sources.hub === "offline");
-  for (const [id, state] of Object.entries(sources)) {
-    if (state !== "offline" || id === "hub") continue;
-    const [name, why, todo] = SOURCES[id] || [id, "", ""];
-    add(`${name} không trả lời`, why, todo);
+  const add = (title, why, todo, bad = true) => items.push({ title, why, todo, bad });
+  if (state.problem === "nats" || sources.hub === "offline")
+    add("Các máy chưa trả lời hub", "Model chạy trên máy trong mạng tạm thời chưa dùng được.", "Khởi động lại AI Hub trên máy chủ.");
+  if (!state.problem) {
+    for (const m of list.filter((x) => x.duplicate_id))
+      add(`Hai máy dùng chung một mã: ${m.label}`, "Thường là do chép thư mục của AI Hub từ máy này sang máy kia. Hub không cài thêm model vào mã đó.",
+        "Trên một trong hai máy, mở “Máy này” trong ứng dụng rồi bấm “Đây là máy khác”.");
+    const lost = list.filter((m) => !m.online);
+    for (const m of lost) {
+      const gone = m.models.filter((x) => models.find((y) => y.id === x.name)?.status === "offline").map((x) => x.name);
+      add(`${m.label} mất liên lạc${Number.isFinite(m.age) ? ` ${since(m.age)}` : ""}`,
+        gone.length ? `${gone.join(", ")} chưa dùng được cho tới khi máy đó bật lại.` : "Không model nào khác bị ảnh hưởng.",
+        gone.length && models.some((x) => x.status !== "offline") ? "Các model khác vẫn chạy." : "");
+    }
+    for (const m of models.filter((x) => lan(x) && x.status === "offline")) {
+      const homes = list.filter((h) => h.models.some((x) => x.name === m.id));
+      if (homes.length && homes.every((h) => !h.online)) continue; // said once, for the machine
+      const stopped = homes.filter((h) => h.models.some((x) => x.name === m.id && x.reason === "stopped")).map((h) => h.label);
+      if (stopped.length) add(`${m.id} không chạy trên ${stopped.join(", ")}`, ...REASONS.stopped);
+      else add(`${m.id} không dùng được`, reasonText(m), nextStep(reasonCodes(m)));
+    }
   }
-  if (natsDown) add(`${SOURCES.hub[0]} không trả lời`, `${SOURCES.hub[1]} ${old}`.trim(), SOURCES.hub[2]);
-
+  for (const [id, [name, what, todo]] of Object.entries(SOURCES))
+    if (sources[id] === "offline" && !notInstalled.includes(id)) add(`${name} không trả lời`, `${what} tạm thời chưa dùng được.`, todo);
   const groups = new Map();
   for (const m of models) {
     if (m.status !== "offline" || lan(m)) continue;
     const name = m.id.startsWith("muse-") ? "Muse" : m.id.startsWith("flow-") ? "Flow" : m.id;
-    const codes = reasonCodes(m);
-    groups.set(`${name} ${codes}`, { name, codes, model: m });
+    groups.set(`${name} ${reasonCodes(m)}`, [name, m]);
   }
-  for (const { name, codes, model } of groups.values()) add(`${name} không dùng được`, reasonText(model), nextStep(codes));
-  if (healthProblem) return items; // what is known about the machines is old
-
-  // LAN models, kept fresh by syncHub. A machine that is wholly lost gets one line for all of them.
-  const lost = new Set(machinesOf(health || []).filter((m) => m.lost).map((m) => m.name));
-  for (const name of lost) add(`Máy ${name} mất liên lạc`, "", REASONS.no_heartbeat[1]);
-  for (const m of models) {
-    if (!lan(m) || m.status !== "offline") continue;
-    const on = m.machines || [];
-    const stopped = on.filter((x) => x.reason === "stopped").map((x) => x.machine);
-    if (stopped.length) add(`Model ${m.id} không chạy trên ${stopped.join(", ")}`, ...REASONS.stopped);
-    else if (!on.length || !on.every((x) => lost.has(x.machine))) add(`Model ${m.id} không dùng được`, reasonText(m), nextStep(reasonCodes(m)));
-  }
+  for (const [name, m] of groups.values()) add(`${name} không dùng được`, reasonText(m), nextStep(reasonCodes(m)));
+  if (modelsFailed) add("Chưa đọc được danh sách model", modelsAt ? `Đang hiện danh sách lúc ${clock(modelsAt)}.` : "", "Bấm “Kiểm tra lại” ở cuối trang.", false);
   return items;
 }
 
-function badge(state, words) {
-  const [text, tone] = STATES[state] || [state, "warn"];
-  return el("span", { class: tone ? `badge badge-${tone}` : "badge" }, words || text);
-}
-
-function machineCard({ name, list, lost, age }) {
-  const vram = [...list].sort((a, b) => a.age - b.age).find((r) => r.vram_total_mb != null && r.vram_free_mb != null);
-  return el("div", { class: "card" },
-    el("h3", null, name),
-    el("div", null, lost ? badge("offline", `mất liên lạc ${since(age)}`) : badge("ready", "còn liên lạc")),
-    el("div", { class: "muted" }, lost || !vram ? "VRAM: không đo được" : `VRAM trống ${gb(vram.vram_free_mb)} / ${gb(vram.vram_total_mb)} GB`),
-    el("ul", { class: "list" }, list.map((r) => el("li", null, el("span", null, r.capability), badge(stateOf(r))))));
-}
-
-function renderOverview() {
-  if (!key) return;
-  const items = attentionItems();
-  paint($("attention"), ...(items.length
-    ? items.map((i) => el("div", { class: "notice" },
-      el("p", null, el("strong", null, i.title)),
-      i.why && el("p", null, i.why),
-      i.todo && el("p", { class: "muted" }, `Nên làm: ${i.todo}`)))
-    : [el("p", null, health ? "Mọi thứ đang dùng được." : "Đang xem trạng thái máy…")]));
-  const machines = machinesOf(health || []);
-  paint($("machines"), healthProblem && health ? el("p", { class: "muted" }, `Số cũ, lấy lúc ${clock(healthAt)}.`) : null, machines.length
-    ? el("div", { class: "machines" }, machines.map(machineCard))
-    : el("p", { class: "muted" }, health ? "Chưa có máy nào báo về hub." : "Chưa có số liệu."));
+function condition() {
+  const list = machines();
+  if (state.problem === "page")
+    return { title: "Không liên lạc được với AI Hub", lead: `Trang tự thử lại.${state.healthAt ? ` Đang hiện số lúc ${clock(state.healthAt)}.` : " Kiểm tra máy chủ đang bật và bạn đang ở cùng mạng."}`, more: [] };
+  if (!state.problem && (!state.healthAt || (!modelsAt && !modelsFailed)))
+    return { title: "Đang xem trạng thái máy…", lead: "Thường mất vài giây.", more: [] };
+  const [first, ...more] = attention(list);
+  if (first) return { title: first.title, lead: [first.why, first.todo].filter(Boolean).join(" "), more };
+  if (!models.length) return { title: "Hub đã chạy", lead: "Chưa có model nào. Bước tiếp theo: mời thêm máy đang có model.", more, invite: true };
+  const local = models.filter(lan).length;
+  const cloud = models.length - local;
+  const free = list.filter((m) => m.online && typeof m.gpu?.free_mb === "number");
+  const parts = [list.length && `${list.length} máy`, local && `${local} model`, cloud && `${cloud} model đám mây`].filter(Boolean).join(", ");
+  const sum = free.reduce((n, m) => n + m.gpu.free_mb, 0);
+  return { title: "Mọi thứ đang dùng được", more, lead: `${parts}.${free.length ? ` Còn ${(sum / 1024).toFixed(1).replace(".", ",")} GB bộ nhớ GPU trống.` : ""}` };
 }
 
 // ---- model list ----
 
 function modelRow(m) {
-  const listed = m.status === "ready" && !/^(muse-|flow-)/.test(m.id) && m.kind !== "local" && m.kind !== "decision";
-  return el("li", null,
-    el("div", null,
-      el("span", { class: "mono" }, m.id),
-      m.status === "offline" && el("div", { class: "muted" }, reasonText(m))),
-    el("div", { class: "row" },
-      badge(m.status, listed ? "có trong danh sách" : null),
-      TRYABLE.includes(m.kind)
-        ? el("button", { type: "button", class: "btn", "aria-label": `Dùng thử ${m.id}`, onclick: () => { showTab("dung-thu"); tryUi.select(m.id); } }, "Dùng thử")
-        : el("a", { href: "/docs", "aria-label": `Xem tài liệu ${m.id}` }, "Xem tài liệu")));
+  const homes = lan(m) ? machines().filter((h) => h.models.some((x) => x.name === m.id)).map((h) => h.label) : [];
+  const listed = m.status === "ready" && !lan(m) && !/^(muse-|flow-)/.test(m.id); // nobody has tried it
+  const [word, colour] = listed ? [] : STATUS[m.status] || [m.status, "warn"];
+  const about = [lan(m) && (WHAT[m.id] || KINDS[m.kind] || m.kind), ...homes, listed && "Có trong danh sách"].filter(Boolean).join(", ");
+  return el("li", null, el("span", { class: `tag ${tone(m.kind)}` }),
+    el("div", { class: "grow" }, el("h3", null, m.id), about && el("small", { class: "soft" }, about),
+      m.status === "offline" && el("p", { class: "soft" }, el("small", null, reasonText(m)))),
+    word && el("small", { class: colour }, word),
+    TRYABLE.includes(m.kind)
+      ? button("Dùng thử", () => { tryUi.select(m.id); location.hash = "dung-thu"; }, { dataset: { f: `try ${m.id}` }, "aria-label": `Dùng thử ${m.id}` })
+      : el("a", { class: "btn", href: "/docs", "aria-label": `Tài liệu cho ${m.id}` }, "Tài liệu"));
 }
 
 function renderModels() {
   const q = $("filter").value.trim().toLowerCase();
   const found = models.filter((m) => m.id.toLowerCase().includes(q));
-  const kinds = [...new Set([...Object.keys(KINDS), ...found.map((m) => m.kind)])];
-  const groups = kinds.map((kind) => {
-    const list = found.filter((m) => m.kind === kind);
-    return list.length > 0 && el("div", { class: "card" }, el("h3", null, `${KINDS[kind] || kind} (${list.length})`), el("ul", { class: "list" }, list.map(modelRow)));
-  }).filter(Boolean);
-  const held = $("models").contains(document.activeElement) && document.activeElement.getAttribute("aria-label");
-  $("models").replaceChildren(...(groups.length ? groups : [el("p", { class: "muted" }, "Không có model nào khớp.")]));
-  if (held) $("models").querySelector(`[aria-label="${CSS.escape(held)}"]`)?.focus({ preventScroll: true });
+  const here = found.filter(lan).sort((a, b) => a.id.localeCompare(b.id));
+  const cloud = found.filter((m) => !lan(m));
+  const kinds = [...new Set([...Object.keys(KINDS), ...cloud.map((m) => m.kind)])].filter((k) => cloud.some((m) => m.kind === k));
+  const down = Object.keys(SOURCES).filter((id) => notInstalled.includes(id) || sources[id] === "offline");
+  $("find").hidden = models.length < 2;
+  $("model-lead").textContent = !modelsAt ? (modelsFailed ? "Không đọc được danh sách. Bấm “Kiểm tra lại” ở cuối trang." : "Đang đọc danh sách…")
+    : modelsFailed ? `Không đọc được danh sách. Đang hiện số lúc ${clock(modelsAt)}.`
+    : models.length ? "Các model gọi được qua hub, và máy đang giữ chúng." : "Chưa có model nào.";
+  paint($("models"), [q, found, sources, notInstalled, state.machines?.map((m) => [m.id, m.name]), Boolean(modelsAt)], () => [
+    here.length > 0 && el("section", null, el("h2", null, "Trên các máy"), el("ul", { class: "list" }, here.map(modelRow))),
+    modelsAt && (kinds.length > 0 || (!q && down.length > 0)) && el("section", null, el("h2", null, "Model đám mây"),
+      kinds.map((kind) => {
+        const list = cloud.filter((m) => m.kind === kind);
+        return el("details", {
+          class: "fold", open: Boolean(q) || openKinds.has(kind),
+          ontoggle: (e) => { if (!q) openKinds[e.currentTarget.open ? "add" : "delete"](kind); },
+        }, el("summary", { dataset: { f: `kind ${kind}` } }, el("span", { class: `tag ${tone(kind)}` }), KINDS[kind] || kind, el("small", null, `${list.length} model`)),
+        el("ul", { class: "list" }, list.map(modelRow)));
+      }),
+      !q && down.length > 0 && el("ul", { class: "list" }, down.map((id) => {
+        const never = notInstalled.includes(id);
+        const [name, what, todo] = SOURCES[id];
+        return el("li", null, el("div", { class: "grow" }, el("h3", null, name), el("small", { class: "soft" }, never ? what : `${what}. ${todo}`)),
+          el("small", { class: never ? "soft" : "bad" }, never ? "Chưa cài" : "Không trả lời"));
+      }))),
+    q && !found.length && el("p", { class: "soft", vars: { "margin-top": "26px" } }, "Không có model nào khớp."),
+  ]);
 }
 
-// ---- tabs, login ----
+function render() {
+  if (!key) return;
+  overview.render();
+  renderModels();
+  $("muse").hidden = !("muse-studio" in sources) || notInstalled.includes("muse-studio");
+}
 
-function showTab(name) {
-  if (location.hash !== `#${name}`) history.replaceState(null, "", `#${name}`);
-  for (const id of TABS) {
-    const on = id === name;
-    $(id).hidden = !on;
-    $(`tab-${id}`).setAttribute("aria-selected", String(on));
-    $(`tab-${id}`).tabIndex = on ? 0 : -1;
+// ---- views, login ----
+
+function show(moved) {
+  if (location.hash === "#moi") wantInvite = true;
+  const view = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : VIEWS[0];
+  if (location.hash !== `#${view}`) history.replaceState(null, "", `#${view}`);
+  for (const id of VIEWS) $(`view-${id}`).hidden = id !== view;
+  for (const a of $("nav").children) {
+    if (a.hash === `#${view}`) a.setAttribute("aria-current", "page");
+    else a.removeAttribute("aria-current");
+  }
+  if (moved) {
+    scrollTo(0, 0);
+    $(`view-${view}`).querySelector("h1")?.focus({ preventScroll: true });
+  }
+  if (wantInvite) {
+    wantInvite = false;
+    overview.openInvite();
   }
 }
-const tabFromHash = () => (TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : TABS[0]);
 
 // With `only`, keeps a stored key that differs from it (another tab may have saved a newer one).
 function forget(only) {
   for (const store of [localStorage, sessionStorage]) {
     if (only === undefined || store.getItem(STORE) === only) store.removeItem(STORE);
   }
+}
+
+function askKey(message = "") {
+  $("app").hidden = true;
+  $("login").hidden = false;
+  $("login-message").textContent = message;
+  $("key").focus();
 }
 
 // byUser: the logout button, here or in another tab. Otherwise the key was refused.
@@ -322,64 +374,117 @@ function logout(message = "", byUser = false) {
   clearTimeout(timer);
   tryUi?.stop(byUser);
   tryUi = null;
+  overview?.stop();
   models = [];
   sources = {};
-  health = null;
-  healthProblem = "";
-  for (const id of ["attention", "machines", "models", "dung-thu", "checked", "problem"]) {
-    $(id).replaceChildren();
-    delete $(id).dataset.seen;
+  notInstalled = [];
+  modelsAt = null;
+  modelsFailed = false;
+  asked.clear();
+  Object.assign(state, fresh());
+  for (const id of ["headline", "machines", "queue", "reach", "use", "models", "dung-thu", "checked", "announce"]) {
+    wipe($(id));
+    delete $(id).dataset.said;
   }
+  $("filter").value = "";
   $("key").value = "";
-  $("login-message").textContent = message;
-  $("app").hidden = $("tabs").hidden = $("logout").hidden = true;
-  $("login").hidden = false;
-  $("key").focus();
+  askKey(message);
+}
+
+function enter(candidate) {
+  key = candidate;
+  $("key").value = "";
+  $("login").hidden = true;
+  $("app").hidden = false;
+  overview ||= mountOverview({
+    state, api, poll, machines, condition, toast, say,
+    key: () => key,
+    models: () => models,
+    kindOf: (id) => models.find((m) => m.id === id)?.kind || "chat",
+    changed: (row) => {
+      state.machines = (state.machines || []).map((m) => (m.id === row.id ? { ...m, ...row } : m));
+      render();
+    },
+  });
+  const root = el("div");
+  $("dung-thu").replaceChildren(root);
+  tryUi = mountTry(root, {
+    api, el, reasonText,
+    models: () => models,
+    ready: () => Boolean(modelsAt),
+    machine: (id, name) => {
+      const list = state.machines || [];
+      const at = list.findIndex((m) => m.id === id);
+      return at < 0 ? name || "" : labels(list)[at];
+    },
+    failed: () => { if (key) recheck(); },
+  });
+  render();
+  show();
+  recheck();
+  poll();
 }
 
 async function login(candidate, remember) {
   const message = $("login-message");
-  key = candidate;
-  $("login-button").disabled = true;
   message.textContent = "";
+  // A header cannot carry these characters, so such a key is simply wrong.
+  if (/[^\x21-\x7e]/.test(candidate)) return askKey("Key không đúng. Nhập lại key.");
+  $("login-button").disabled = true;
   $("login-button").textContent = "Đang kiểm tra key…";
   try {
-    // A header cannot carry these characters, so such a key is simply wrong.
-    if (/[^\x21-\x7e]/.test(candidate)) return logout("Key không đúng. Nhập lại key.");
-    await fetchModels();
-  } catch (error) {
-    if (!key) return; // 401: api() has already logged out
-    key = "";
-    $("login").hidden = false;
-    $("key").value = candidate;
-    message.textContent = error.message.startsWith("HTTP")
-      ? `AI Hub đang lỗi (${error.message}). Thử lại sau.`
-      : "Không liên lạc được với AI Hub. Kiểm tra máy chủ đang bật và bạn ở cùng mạng LAN, rồi bấm Đăng nhập lại.";
-    return;
+    const res = await fetch("/v1/machines", { headers: { Authorization: `Bearer ${candidate}` }, signal: AbortSignal.timeout(10000) });
+    if (res.status === 401) return askKey("Key không đúng. Nhập lại key.");
+    if (res.status === 403) return askKey("Hub chỉ nhận máy trong mạng nhà hoặc Tailscale.");
+  } catch {
+    return askKey("Không liên lạc được với AI Hub. Kiểm tra máy chủ đang bật và bạn ở cùng mạng, rồi bấm Đăng nhập lại.");
   } finally {
     $("login-button").disabled = false;
     $("login-button").textContent = "Đăng nhập";
   }
   forget();
   (remember ? localStorage : sessionStorage).setItem(STORE, candidate);
-  $("key").value = "";
-  $("login").hidden = true;
-  $("app").hidden = $("tabs").hidden = $("logout").hidden = false;
-  const root = el("div");
-  $("dung-thu").replaceChildren(root);
-  renderModels();
-  renderOverview();
-  showTab(tabFromHash());
-  tryUi = mountTry(root, {
-    api, el, reasonText,
-    models: () => models,
-    failed: () => { if (key) recheck(); },
-  });
-  tryUi.update();
-  poll();
+  enter(candidate);
 }
 
-$("login").addEventListener("submit", (event) => {
+/** Takes the key of a login link out of the address bar and uses it instead of any other. */
+function linkLogin() {
+  const linked = keyOf(location.hash);
+  if (linked === null) return false;
+  history.replaceState(null, "", location.pathname + location.search);
+  if (!linked || /[^\x21-\x7e]/.test(linked)) {
+    if (!key) askKey("Link đăng nhập này không đúng. Chép lại link, hoặc nhập key.");
+    return true;
+  }
+  if (linked === key) { show(); return true; }
+  if (key) logout("", false);
+  forget();
+  localStorage.setItem(STORE, linked);
+  enter(linked);
+  return true;
+}
+
+const say = (text) => { $("announce").textContent = text; };
+let toastTimer;
+function toast(text) {
+  say(text);
+  document.querySelector(".toast")?.remove();
+  const note = el("div", { class: "toast", "aria-hidden": "true" }, text);
+  document.body.append(note);
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => note.remove(), 5000);
+}
+
+const logo = () => svg("svg", { viewBox: "0 0 30 30", "aria-hidden": "true" },
+  ...[["0", "0", "30", "30", "8", "var(--ink)"], ["6", "8", "11", "5", "1.5", "#6f86ff"], ["18.5", "8", "5.5", "5", "1.5", "#ff6a3d"],
+    ["6", "17", "6", "5", "1.5", "#ffd43b"], ["13.5", "17", "10.5", "5", "1.5", "var(--soft)"]]
+    .map(([x, y, width, height, rx, fill]) => svg("rect", { x, y, width, height, rx, fill })));
+for (const box of document.querySelectorAll(".logo")) box.append(logo());
+for (const a of $("nav").children) a.prepend(icon(a.dataset.icon));
+$("invite").prepend(icon("plus"));
+$("invite").dataset.f = "invite";
+
+$("login-form").addEventListener("submit", (event) => {
   event.preventDefault();
   const value = $("key").value.trim();
   if (value) login(value, $("remember").checked);
@@ -389,31 +494,14 @@ $("logout").addEventListener("click", () => {
   logout("", true);
 });
 tabs.addEventListener("message", () => logout("", true));
-$("recheck").addEventListener("click", () => { recheck(); poll(); });
+$("invite").addEventListener("click", () => overview.openInvite());
+$("recheck").addEventListener("click", () => { asked.clear(); recheck(); poll(); });
 $("filter").addEventListener("input", renderModels);
-for (const id of TABS) $(`tab-${id}`).addEventListener("click", () => showTab(id));
-$("tabs").addEventListener("keydown", (event) => {
-  const step = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
-  if (!step) return;
-  const next = TABS[(TABS.indexOf(tabFromHash()) + step + TABS.length) % TABS.length];
-  showTab(next);
-  $(`tab-${next}`).focus();
-});
-window.addEventListener("hashchange", () => showTab(tabFromHash()));
+window.addEventListener("hashchange", () => { if (!linkLogin() && key) show(true); });
 document.addEventListener("visibilitychange", () => (document.hidden ? clearTimeout(timer) : poll()));
-$("copy").addEventListener("click", () => {
-  // navigator.clipboard does not exist on plain HTTP
-  getSelection().selectAllChildren($("invite"));
-  $("copied").textContent = document.execCommand("copy") ? "Đã chép." : "Không chép được. Lệnh đã được bôi đen, bấm Ctrl+C.";
-});
 
-const remembered = localStorage.getItem(STORE);
-const saved = remembered || sessionStorage.getItem(STORE);
-if (saved) {
-  $("remember").checked = Boolean(remembered);
-  $("login").hidden = false;
-  $("key").value = saved;
-  login(saved, Boolean(remembered));
-} else {
-  $("login").hidden = false;
+const saved = localStorage.getItem(STORE) || sessionStorage.getItem(STORE);
+if (!linkLogin()) {
+  if (saved) enter(saved);
+  else askKey();
 }

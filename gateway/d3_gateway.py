@@ -1,7 +1,8 @@
 """HTTP gateway: the app's POST {d3Url}/v1/systemone -> hub capability d3/systemone (NATS). LAN only, no outbound calls.
 Env: AI_GATEWAY_HOST (127.0.0.1) AI_GATEWAY_PORT (8131) AI_GATEWAY_KEY (optional bearer) AI_GATEWAY_TIMEOUT (900 s)
      AI_GATEWAY_INLINE_MAX (12000000 bytes) AI_GATEWAY_CAP (d3; test knob)
-     AI_GATEWAY_MAX_INFLIGHT (3; above this -> 429 + Retry-After, no waiting). Never logs/returns the NATS token."""
+     AI_GATEWAY_MAX_INFLIGHT (3; above this -> 429 + Retry-After, no waiting; only while a machine with an old worker
+     serves D3: hub/line.py has the limits of the lines, for each program). Never logs/returns the NATS token."""
 import asyncio, base64, contextlib, hmac, json, os, re, sys, tempfile, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -169,7 +170,7 @@ NOT_STARTED = {"caller_full": 429, "line_full": 429, "expired": 504, "stopping":
 
 async def handle(nc, body, caller=None):
     """One /v1/systemone request -> (D3's answer, the id of the machine that gave it or None)."""
-    keys = []
+    keys, slot = [], False
     try:
         try:
             ok = [r for r in await _rows(nc) if r["capability"] == CAP and r["state"] != "offline" and r["age"] <= STALE]
@@ -177,6 +178,8 @@ async def handle(nc, body, caller=None):
             raise Err(503, "ai hub registry unreachable")
         if not ok:
             raise Err(503, f"no worker for capability {CAP}")
+        if any(r.get("queue") != 2 for r in ok) and not (slot := _try_acquire()):
+            raise Err(429, "d3 busy, retry later")
         payload = dict(body)
         if len(await asyncio.to_thread(json.dumps, payload)) > min(INLINE_MAX, int(nc.max_payload * 0.9)):
             await _upload(nc, payload, keys)
@@ -195,6 +198,8 @@ async def handle(nc, body, caller=None):
             raise Err(422 if refused else 502, e[:2000])
         return out["result"], out.get("machine_id")
     finally:
+        if slot:
+            _release()
         for k in keys:
             await files.delete(nc, k)
 
@@ -250,17 +255,12 @@ class H(BaseHTTPRequestHandler):
                 raise
             except Exception:
                 raise Err(422, "body must be a JSON object")
-            if not _try_acquire():
-                return self._send(429, {"error": "d3 busy, retry later"}, {"Retry-After": "30"})
             try:
-                try:
-                    out, machine = LINK.run(lambda nc: handle(nc, body, self._caller()))
-                except ConnectionError:
-                    raise Err(503, "ai hub unreachable")
-                known = MACHINE_ID.fullmatch(str(machine))
-                self._send(200, out, {"X-AI-Machine": machine} if known else None)
-            finally:
-                _release()
+                out, machine = LINK.run(lambda nc: handle(nc, body, self._caller()))
+            except ConnectionError:
+                raise Err(503, "ai hub unreachable")
+            known = MACHINE_ID.fullmatch(str(machine))
+            self._send(200, out, {"X-AI-Machine": machine} if known else None)
         except Err as e:
             self._send(e.code, {"error": e.msg}, {"Retry-After": "30"} if e.code == 429 else None)
         except Exception as e:

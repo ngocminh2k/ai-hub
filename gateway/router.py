@@ -1,6 +1,7 @@
 """One LAN address and one key in front of 9router, muse-studio and the D3 gateway.
 /v1/systemone and /health are d3_gateway's, unchanged. Everything else is matched against ROUTES and passed
 through as is (no format conversion, no retry, no fallback to another service).
+A chat or an embedding for a model that the hub installed goes to its machine (hub/serve.py).
 /v1/files and /v1/jobs are the router's own: files and queued jobs for the models on the hub.
 /docs, /docs.md, /llms.txt and /openapi.json serve the two files in docs/, keyless.
 /, /ui/<name>.{js,css} and /ui/fonts/ serve the management page in ui/, keyless.
@@ -13,7 +14,7 @@ called, when that is a known name of this machine (or listed in AI_ROUTER_HOSTS)
 Env: AI_GATEWAY_HOST/PORT (as d3_gateway) AI_ROUTER_HOSTS AI_ROUTER_KEY_FILE AI_ROUTER_MUSE_ENV AI_ROUTER_9ROUTER_URL
      AI_ROUTER_MUSE_URL AI_ROUTER_TIMEOUT (900 s). AI_HUB_LAN=0: no invites, except with
      AI_HUB_HEADLESS_PAIR_PORT, then on loopback at that port. Never logs or returns a key."""
-import asyncio, errno, hmac, html, http.client, ipaddress, json, os, re, socket, statistics, sys, tempfile, threading
+import asyncio, contextlib, errno, hmac, html, http.client, ipaddress, json, os, re, socket, statistics, sys, tempfile, threading
 import time, uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path, PurePath
@@ -21,7 +22,13 @@ from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import d3_gateway
-from hub import appchannel, core, files, handover, identity, pairing
+from hub import appchannel, core, files, handover, identity, pairing, serve
+try:
+    import models_admin
+except ModuleNotFoundError as e:  # not there yet: no installed models
+    if e.name != "models_admin":
+        raise
+    models_admin = None
 from nats.errors import NoRespondersError
 from nats.js.errors import NotFoundError
 
@@ -85,7 +92,10 @@ ROUTES = [(m.split(), re.compile(p), to) for m, p, to in (
     ("GET", r"/(docs(\.md)?|llms\.txt|openapi\.json)", "docs"),
     ("GET", r"/v1/queue", "queue"),
     ("GET", r"/(ui/([a-z0-9-]+\.(js|css)|fonts/(fonts\.css|OFL\.txt|[a-z0-9-]+\.woff2)))?", "ui"),
+    *((m, p, "models_admin") for m, p in getattr(models_admin, "ROUTES", ())),
 )]
+INSTALLED = re.compile(r"[a-z0-9][a-z0-9-]{0,47}")  # a name an installed model can have: `cx/...` never asks the hub
+_wanted = []  # the installed models, as last heard
 HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "proxy-connection",
        "te", "trailer", "transfer-encoding", "upgrade"}
 DROP_REQUEST = HOP | {"host", "authorization", "x-api-key", "cookie", "content-length", "expect",
@@ -252,9 +262,46 @@ def _muse_models(pool):
     return out
 
 
+async def _installed(nc):
+    """What models_admin.wanted says -> {name: model}; None as long as there is no models_admin."""
+    global _wanted
+    if not models_admin:
+        return None
+    _wanted = await models_admin.wanted(nc)
+    return {m["name"]: m for m in _wanted}
+
+
+def _find(name):
+    """The installed model with this name, or None."""
+    if not models_admin or not INSTALLED.fullmatch(name):
+        return None
+    try:
+        return d3_gateway.LINK.run(_installed).get(name)
+    except Exception:  # no hub: a model of 9router must still work
+        return next((m for m in _wanted if m["name"] == name), None)
+
+
+def _current(rows, models):
+    """Without the rows of a removed install, and of an old adapter that has the name of an installed model."""
+    if models is None:
+        return rows
+    return [r for r in rows if r.get("install_id") == models.get(r["capability"], {}).get("install_id")]
+
+
+async def _rows_and_models(nc):
+    rows, models = await asyncio.gather(d3_gateway._rows(nc), _installed(nc))
+    return _current(rows, models), models
+
+
 def _hub_models():
+    rows, models = d3_gateway.LINK.run(_rows_and_models)
     machines = {}  # capability -> one entry per machine
-    for r in sorted(d3_gateway.LINK.run(d3_gateway._rows), key=lambda r: r["machine"]):
+    for name, model in (models or {}).items():
+        said = {r.get("machine_id") for r in rows if r["capability"] == name}
+        # a machine that said nothing since the hub started: only `want` knows it
+        rows += [{"capability": name, "machine": m["name"], "machine_id": m["id"], "state": "offline",
+                  "age": float("inf")} for m in model["machines"] if m["id"] not in said]
+    for r in sorted(rows, key=lambda r: r["machine"]):
         silent = r["age"] > d3_gateway.STALE
         m = {"machine": r["machine"], "state": "offline" if silent else r["state"],
              "vram_total_mb": r.get("vram_total_mb"), "vram_free_mb": r.get("vram_free_mb"), "device": r.get("device"),
@@ -267,8 +314,12 @@ def _hub_models():
     best = ["ready", "busy", "loadable", "offline"].index
     out = []
     for cap, found in machines.items():
+        model = (models or {}).get(cap)
+        if model and not model["ever_ready"]:  # being installed: only the pages of the administrator show it
+            continue
+        kind = model["kind"] if model else "decision" if cap == d3_gateway.CAP else "local"
         status = min((m["state"] for m in found), key=best)
-        entry = {**_entry(cap, "decision" if cap == d3_gateway.CAP else "local", status), "machines": found}
+        entry = {**_entry(cap, kind, status), "machines": found}
         if status == "offline":  # one machine still talking to the hub is the more useful thing to say
             entry["reason"] = "stopped" if any(m["reason"] == "stopped" for m in found) else "no_heartbeat"
         out.append(entry)
@@ -356,7 +407,7 @@ async def _queue_job(nc, model, action, payload, file, caller, deadline):
     """Checks in order: worker, action, file, queue. -> (202, the job)"""
     Err = d3_gateway.Err
     try:
-        live = _serving(await d3_gateway._rows(nc), model)
+        live = _serving((await _rows_and_models(nc))[0], model)
     except Exception:
         raise Err(503, "ai hub registry unreachable")
     if not live:
@@ -366,6 +417,14 @@ async def _queue_job(nc, model, action, payload, file, caller, deadline):
         action = actions[0]
     if action not in actions:
         raise Err(422, f"'action' must be one of {actions}")
+    # a model installed by the hub has a line of its own install. An older worker does not know the lines: as long as
+    # one serves the model, its jobs go where both kinds look
+    install = next((r["install_id"] for r in live if MACHINE_ID.fullmatch(str(r.get("install_id")))), None)
+    if install and action in serve.PATHS:
+        try:
+            serve.check(action, payload)  # the machine does it too: this one says it at once
+        except core.HubError as e:
+            raise HubError(422, str(e), e.reason)
     if file:
         try:
             await (await files._os(nc)).get_info(file)
@@ -373,9 +432,6 @@ async def _queue_job(nc, model, action, payload, file, caller, deadline):
             raise Err(422, "no such file: upload it again with POST /v1/files")
         payload = {**payload, "audio_obj": file}
     too_large = Err(413, "job too large for the hub: send big content as a file with POST /v1/files")
-    # a model installed by the hub has a line of its own install. An older worker does not know the lines: as long as
-    # one serves the model, its jobs go where both kinds look
-    install = next((r["install_id"] for r in live if MACHINE_ID.fullmatch(str(r.get("install_id")))), None)
     if install or all(r.get("queue") == 2 for r in live):
         job = {"action": action, "payload": payload}
         if len(core.enc(job)) > nc.max_payload * 0.9:
@@ -544,14 +600,15 @@ class H(d3_gateway.H):
     do_HEAD = do_POST = do_PUT = do_PATCH = do_DELETE = do_OPTIONS = do_GET
 
     def end_headers(self):
-        if getattr(self, "path", "").split("?", 1)[0] == "/v1/admin/invite":  # an answer can hold the code
+        # an answer can hold the code of an invite; what is installed changes any moment
+        if getattr(self, "path", "").startswith(("/v1/admin/invite", "/v1/admin/models", "/v1/admin/hf-token")):
             self.send_header("Cache-Control", "no-store")
         if hub := identity.hub_id():
             self.send_header("X-AI-Hub", hub)
         super().end_headers()
 
-    def _fail(self, code, message, headers=None, reason=None):
-        why = {"reason": reason, "details": {}} if reason else {}
+    def _fail(self, code, message, headers=None, reason=None, details=None):
+        why = {"reason": reason, "details": details or {}} if reason else {}
         self._send(code, {"error": {"message": message, "type": "router_error", "code": code, **why}}, headers)
 
     def _length(self):
@@ -666,6 +723,30 @@ class H(d3_gateway.H):
             return self._fail(422, "'name' must be 1 to 40 characters without control characters", reason="bad_name")
         self._hub(lambda nc: _change_machine(nc, mid, changes), "hub_unreachable")
 
+    def _models_admin(self):
+        n = self._length() or 0
+        if n > 65536:
+            return self._refuse(422, "send a small JSON body with its Content-Length", reason="bad_request")
+        try:
+            body = json.loads(self.rfile.read(n)) if n else None
+            assert body is None or isinstance(body, dict)
+        except (ValueError, AssertionError, RecursionError):
+            return self._fail(422, "body must be a JSON object", reason="bad_request")
+        try:
+            code, out = d3_gateway.LINK.run(lambda nc: models_admin.handle(nc, self.command, self.path, body,
+                                                                           self.client_address[0]))
+        except d3_gateway.Err as e:
+            return self._fail(e.code, e.msg, None, getattr(e, "reason", "error"), getattr(e, "details", None))
+        except Exception as e:
+            return self._fail(503, f"ai hub unreachable: {type(e.__cause__ or e).__name__}", reason="hub_unreachable")
+        if code >= 400:
+            more = {k: v for k, v in out.items() if k not in ("reason", "message")}
+            return self._fail(code, out.get("message", ""), None, out.get("reason", "error"), more)
+        if code == 204:
+            self.send_response(204)
+            return self.end_headers()
+        self._send(code, out)
+
     def _upload(self):
         n = self._length_or_fail()
         if n is None:
@@ -754,9 +835,11 @@ class H(d3_gateway.H):
                                     "version": identity.VERSION, **handover.about()})
         if not path.startswith("/v1/media/") and not self._has_key():
             return self._refuse(401, "bad or missing router key: see GET /docs",
-                                reason="bad_key" if to in ("machines", "machine", "invite") else None)
+                                reason="bad_key" if to in ("machines", "machine", "invite", "models_admin") else None)
         if to == "invite":
             return self._invite()
+        if to == "models_admin":
+            return self._models_admin()
         if to == "machines":
             return self._hub(_list_machines, "hub_unreachable")
         if to == "machine":
@@ -782,13 +865,56 @@ class H(d3_gateway.H):
             body = self.rfile.read(n)
             if len(body) < n:
                 return  # client gave up mid-upload: forward nothing
-        if to == "model":
+        model = None
+        if body is not None and to in ("model", "9router") and path != "/v1/audio/transcriptions":  # that is a form
             try:
                 model = json.loads(body)["model"].lower()
             except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
-                return self._fail(400, "body must be a JSON object with a string 'model'")
+                if to == "model":
+                    return self._fail(400, "body must be a JSON object with a string 'model'")
+            if model and (found := _find(model)):
+                return self._ask(found, path, body)
+        if to == "model":
             to = "muse-studio" if model.startswith(("muse-", "flow-")) else "9router"
         self._forward(to, body)
+
+    def _ask(self, model, path, body):
+        """A chat or an embedding for an installed model: pass its answer on as it comes."""
+        right = ENDPOINTS[model["kind"]]
+        if path != right:
+            return self._fail(422, f"{model['name']} is called with POST {right}", reason="wrong_endpoint",
+                              details={"endpoint": right})
+        if len(body) > serve.MAX_BODY:
+            return self._fail(413, f"body larger than {serve.MAX_BODY} bytes", reason="too_large")
+        # small pieces go out at once: without this each could wait for the client's acknowledgement of the last one
+        self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        answer, started = serve.Answer(self.connection), False
+        try:
+            try:
+                d3_gateway.LINK.run(lambda nc: answer.ask(nc, model["install_id"], path, body, self._caller()))
+            except Exception as e:
+                return self._fail(503, f"ai hub unreachable: {type(e.__cause__ or e).__name__}",
+                                  reason="hub_unreachable")
+            for t, said, data in answer:
+                if t == "start":
+                    self.send_response(int(said["status"]))
+                    self.send_header("Content-Type", said["ctype"])
+                    self.send_header("Cache-Control", "no-store")
+                    if MACHINE_ID.fullmatch(said.get("machine", "")):
+                        self.send_header("X-AI-Machine", said["machine"])
+                    started = True
+                    self.end_headers()
+                elif t == "data":
+                    self.wfile.write(data)
+        except core.HubError as e:
+            if not started:  # else the connection just closes, without [DONE]
+                code, retry = serve.STATUS.get(e.reason, (502, None))
+                self._fail(code, str(e), {"Retry-After": str(retry)} if retry else None, e.reason)
+        except OSError:
+            pass  # the client left
+        finally:
+            with contextlib.suppress(Exception):  # without a hub there is nothing to close
+                d3_gateway.LINK.run(answer.close)
 
     def _forward(self, name, body):
         url = urlsplit(MUSE_URL if name == "muse-studio" else NINE_URL)

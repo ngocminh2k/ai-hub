@@ -32,8 +32,8 @@ Task nào thêm đường dẫn API thì sửa luôn `docs/API.md`, `docs/openap
 - [ ] 4.2 `/v1/admin/models…` theo mục 13; kiểm chứng: test cho "Quản lý từ máy nào cũng được mà không đè nhau" và mọi `reason` trong bảng xanh, gồm hai lệnh cài cùng lúc và hai trang cùng sửa một model
 - [ ] 4.3 `ai.http.<install_id>` trong worker theo mục 11; kiểm chứng: test cho "Dùng chung card đồ hoạ an toàn", "Dừng khi khách bỏ đi", "Không để model tự ra mạng" và "Máy chạy model không mở thêm cổng" xanh
 - [ ] 4.4 Router: tìm tên trong hub trước, trả từng phần, embedding, `/v1/models` ghép `want` theo mục 12; kiểm chứng: test cho "Gọi như OpenAI" và "Không ảnh hưởng model đang có" xanh, gồm ảnh 5 MB và worker chết giữa câu
-- [ ] 4.6 (lõi `hub/line.py` xong, còn gắn vào worker) `hub/line.py` và worker theo mục 16: luật chọn, nhận việc, còn sống, lời gọi thẳng, model cần cả card, D3 hết giờ. **Làm ngay sau 3.2 và 4.1, trước 3.3**; kiểm chứng: test cho mọi scenario của `hub-queue` thuộc phần worker xanh với NATS thật, gồm hai worker cùng tranh một việc, tắt ngang worker giữa việc, và D3 giả trả lời muộn; toàn bộ test worker cũ xanh
-- [ ] 4.7 Router và API theo mục 16: `state`, `ahead`, `wait_seconds`, `deadline_seconds`, `DELETE`, `X-AI-Client`, sống chung với máy bản cũ; kiểm chứng: test cho phần còn lại của `hub-queue` xanh; toàn bộ test router cũ xanh; đo lại "Việc được nhận ngay"
+- [x] 4.6 `hub/line.py` và worker theo mục 16: luật chọn, nhận việc, còn sống, lời gọi thẳng, model cần cả card, D3 hết giờ. **Làm ngay sau 3.2 và 4.1, trước 3.3**; kiểm chứng: test cho mọi scenario của `hub-queue` thuộc phần worker xanh với NATS thật, gồm hai worker cùng tranh một việc, tắt ngang worker giữa việc, và D3 giả trả lời muộn; toàn bộ test worker cũ xanh
+- [x] 4.7 Router và API theo mục 16: `state`, `ahead`, `wait_seconds`, `deadline_seconds`, `DELETE`, `X-AI-Client`, sống chung với máy bản cũ; kiểm chứng: test cho phần còn lại của `hub-queue` xanh; toàn bộ test router cũ xanh; đo lại "Việc được nhận ngay"
 - [ ] 4.5 Đo trên hai máy thật trong LAN; kiểm chứng: đạt mọi mức của `hub-speed` và mức 100 ms của `hub-llm`, có bảng số
 
 ## 5. Trang

@@ -1,0 +1,90 @@
+//! AI Hub desktop shell: keeps the hub's processes running, shows their state in the tray, and opens the hub's page
+//! in a window. What it does is in openspec/changes/add-desktop-app/design.md.
+
+#![windows_subsystem = "windows"]
+
+mod config;
+mod hub;
+mod log;
+mod pages;
+mod procs;
+mod run;
+mod ui;
+
+use std::process::exit;
+
+use tauri::Manager;
+
+use config::{Options, Paths, Shipped};
+use run::{Command, Input, Runner};
+
+fn main() {
+    #[cfg(unix)]
+    {
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        if args.first().map(String::as_str) == Some("--guard") {
+            // Before anything graphical: the guard is this same program, one per process of the hub.
+            exit(procs::guard(&args[1..]));
+        }
+    }
+    let set_up = || {
+        let options = Options::parse(std::env::args().skip(1))?;
+        let paths = Paths::new(&options)?;
+        let shipped = Shipped::load(options.processes.as_deref())?;
+        // Before Tauri: the web view starts processes of its own, and they must be covered too.
+        let supervisor = procs::Supervisor::new().map_err(|e| format!("cannot guard the hub's processes: {e}"))?;
+        Ok::<_, String>((options, paths, shipped, supervisor))
+    };
+    let (options, paths, shipped, supervisor) = set_up().unwrap_or_else(|e| {
+        eprintln!("{e}");
+        exit(hub::BAD_CONFIG);
+    });
+    if options.headless {
+        exit(Runner::new(options, paths, shipped, supervisor).run());
+    }
+    with_window(options, paths, shipped, supervisor);
+}
+
+fn with_window(options: Options, paths: Paths, shipped: Shipped, supervisor: procs::Supervisor) {
+    let mut context = tauri::generate_context!();
+    let own_state = options.state.is_some();
+    if own_state {
+        // Another profile is another app: one instance each, and none of them is the user's.
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut hash = DefaultHasher::new();
+        paths.state.hash(&mut hash);
+        context.config_mut().identifier += &format!(".{:016x}", hash.finish());
+    }
+    let state = paths.state.clone();
+    let mut runner = Runner::new(options, paths, shipped, supervisor);
+    let send = runner.sender();
+    let again = send.clone();
+
+    let app = tauri::Builder::default()
+        // First: a second app ends here, before it starts anything.
+        .plugin(tauri_plugin_single_instance::init(move |_, _, _| drop(again.send(Input::Do(Command::Open)))))
+        .plugin(tauri_plugin_autostart::Builder::new().arg("--autostart").build())
+        .invoke_handler(pages::handler())
+        .setup(move |app| {
+            let data = if own_state { state.join("desktop") } else { app.path().app_local_data_dir()? };
+            runner.attach(app.handle(), data)?;
+            let handle = app.handle().clone();
+            std::thread::spawn(move || handle.exit(runner.run()));
+            Ok(())
+        })
+        .build(context);
+    let app = app.unwrap_or_else(|e| {
+        eprintln!("{e}");
+        exit(1);
+    });
+    app.run(move |_, event| match event {
+        tauri::RunEvent::WindowEvent { event: tauri::WindowEvent::Destroyed, .. } => {
+            let _ = send.send(Input::Do(Command::Closed));
+        }
+        // The last window was closed: the hub goes on. With a code it is our own exit.
+        tauri::RunEvent::ExitRequested { code: None, api, .. } => api.prevent_exit(),
+        #[cfg(target_os = "macos")]
+        tauri::RunEvent::Reopen { .. } => drop(send.send(Input::Do(Command::Open))),
+        _ => {}
+    });
+}

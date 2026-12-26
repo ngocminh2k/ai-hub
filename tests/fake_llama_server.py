@@ -1,8 +1,10 @@
 """Stand-in for llama-server: the ready line on stderr, chat and embeddings on 127.0.0.1. No model, no GPU.
 The --model file says how loading goes: "hang" is never ready, "exit" prints what a failed load prints and dies.
 The first message (or "input") is the command: "hang" never answers, "exit" dies, "flood" writes 4 MB to stderr
-first, anything else is echoed back with the process id."""
-import http.server, json, os, sys, time
+first, "think" is silent until the client leaves, anything else is echoed back with the process id.
+With "stream" the words of the message come one by one: "long" never stops, "die" exits after three words, "big" is
+40 MB. The file "left" gets a line for every client that left before the end."""
+import http.server, json, os, select, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -17,8 +19,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.headers.get("Authorization") != "Bearer " + os.environ["LLAMA_API_KEY"]:
             return self.answer(401, {"error": {"message": "Invalid API Key"}})
         cmd = body["messages"][0]["content"] if "messages" in body else body["input"]
+        if isinstance(cmd, list) and isinstance(cmd[0], dict):  # parts: do not send a picture back
+            cmd = " ".join(p.get("text") or f"image:{len(p['image_url']['url'])}" for p in cmd)
         if cmd == "hang":
             time.sleep(60)
+        while cmd == "think":
+            if select.select([self.connection], [], [], 0.02)[0]:
+                return self.left()
         if cmd == "exit":
             os._exit(1)
         if cmd == "refuse":
@@ -26,12 +33,51 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if cmd == "flood":
             for _ in range(4096):
                 say("x" * 1023)
+        if body.get("stream"):
+            return self.stream(cmd)
         echo = json.dumps({"echo": cmd, "pid": os.getpid()})
         self.answer(200, {"choices": [{"message": {"content": echo}}], "path": self.path, "stream": body.get("stream")})
+
+    def left(self):
+        with open(os.path.join(HERE, "left"), "a") as f:
+            f.write("left\n")
+
+    def stream(self, cmd):
+        self.protocol_version = "HTTP/1.1"
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Transfer-Encoding", "chunked")
+        self.end_headers()
+        self.close_connection = True
+
+        def words():
+            if cmd == "big":
+                yield from ["x" * 65536] * 640
+            elif cmd in ("long", "die"):
+                n = 0
+                while cmd == "long" or n < 3:
+                    yield f"word{n}"
+                    n += 1
+                    time.sleep(0.02)
+                os._exit(1)
+            else:
+                yield from cmd.split()
+        try:
+            for word in words():
+                self.event(json.dumps({"choices": [{"delta": {"content": word}}]}))
+            self.event("[DONE]")
+            self.wfile.write(b"0\r\n\r\n")
+        except OSError:
+            self.left()
+
+    def event(self, text):
+        data = f"data: {text}\n\n".encode()
+        self.wfile.write(b"%x\r\n%s\r\n" % (len(data), data))
 
     def answer(self, status, data):
         data = json.dumps(data).encode()
         self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
@@ -48,6 +94,8 @@ with open(sys.argv[sys.argv.index("--model") + 1]) as f:
     how = f.read()
 if how == "hang":
     time.sleep(60)
+if how == "slow":
+    time.sleep(3)
 if how == "exit":
     for n in range(30):
         say(f"line {n}")

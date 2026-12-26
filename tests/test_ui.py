@@ -11,9 +11,9 @@ import router
 from hub import core
 
 ROOT = Path(__file__).resolve().parent.parent
-TYPES = {"index.html": "text/html; charset=utf-8", "app.js": "text/javascript; charset=utf-8",
-         "app.css": "text/css; charset=utf-8", "try.js": "text/javascript; charset=utf-8",
-         "try.css": "text/css; charset=utf-8"}
+KINDS = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8"}
+TYPES = {name: KINDS[Path(name).suffix] for name in (
+    "index.html", "app.js", "app.css", "lib.js", "overview.js", "qr.js", "try.js", "try.css")}
 PATHS = {("/" if name == "index.html" else f"/ui/{name}"): name for name in TYPES}
 GUARDS = {"content-security-policy": "default-src 'self'; img-src 'self' data: blob:; media-src 'self' data: blob:; "
                                      "object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
@@ -156,9 +156,9 @@ def test_a_missing_docs_link_is_caught(gone):
 
 
 def test_the_real_page_follows_the_rules():
-    missing = [n for n in TYPES if not (ROOT / "gateway" / "ui" / n).is_file()]
-    assert not missing, f"missing in gateway/ui: {missing}"
-    assert violations({n: (ROOT / "gateway" / "ui" / n).read_text(encoding="utf-8-sig") for n in TYPES}) == []
+    files = {f.relative_to(router.UI).as_posix(): f for f in router.UI.rglob("*") if f.is_file()}
+    assert {n for n in files if "/" not in n} == TYPES.keys()  # a new file is checked too
+    assert violations({n: f.read_text(encoding="utf-8-sig") for n, f in files.items() if f.suffix in KINDS}) == []
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")

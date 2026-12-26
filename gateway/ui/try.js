@@ -1,5 +1,6 @@
 // "Dùng thử": gọi từng loại AI qua API công khai của hub (docs/API.md).
-// Không import, không chạm DOM hay bộ nhớ trình duyệt khi nạp: tests/ui chạy bằng node.
+// Không chạm DOM hay bộ nhớ trình duyệt khi nạp: tests/ui chạy bằng node.
+import { queueText, tone } from "./lib.js";
 
 export const KINDS = { chat: "Chat", image: "Ảnh", video: "Video", stt: "Chép lời", local: "Nhạc", decision: "D3" };
 export const AUDIO_SUFFIXES = ".wav .mp3 .flac .ogg .oga .opus .m4a .aac .aif .aiff .wma .mp4 .mov .mkv .webm".split(" ");
@@ -10,6 +11,17 @@ const POLL = {
   image: { path: "/v1/images/tasks/", every: 4000 },
   video: { path: "/v1/videos/", every: 10000 },
   music: { path: "/v1/jobs/", every: 3000 },
+};
+const LEADS = {
+  chat: "Hỏi thử một câu để biết model chạy thế nào.", image: "Tả một bức ảnh rồi chờ model vẽ.",
+  video: "Tả một cảnh ngắn rồi chờ model dựng.", stt: "Gửi một file âm thanh để lấy lời.",
+  local: "Gửi một bài nhạc để model nghe và nhận xét.", decision: "Đưa nội dung và một câu hỏi, model chọn câu trả lời.",
+};
+const SEND = { chat: "Gửi", image: "Tạo ảnh", video: "Tạo video", stt: "Chép lời", local: "Phân tích", decision: "Hỏi" };
+const FEW = 4; // up to this many models are buttons, more are a list
+const ENDS = { // reason của một job hỏng không phải do model
+  cancelled: "Việc này đã được huỷ.", expired: "Việc này quá hạn chờ nên không chạy.",
+  machine_lost: "Máy chạy việc này mất liên lạc ba lần. Gửi lại nếu vẫn cần.", lost: "Hub để mất việc này. Hãy gửi lại.",
 };
 const TITLE = { image: "Ảnh", video: "Video", music: "Phân tích nhạc", stt: "Chép lời", decision: "D3" };
 
@@ -210,7 +222,7 @@ export function duration(ms) {
 
 export function mountTry(root, ctx) {
   const { el } = ctx;
-  let life, panels, watching, sending, kind, tabs, host, results;
+  let life, panels, watching, sending, kind, picked, tabs, bar, lead, empty, host, results;
 
   function start() {
     if (life && !life.signal.aborted) return;
@@ -219,12 +231,16 @@ export function mountTry(root, ctx) {
     watching = new Set();
     sending = new Set();
     kind = "chat";
+    picked = false;
     tabs = Object.entries(KINDS).map(([key, name]) =>
-      el("button", { type: "button", class: "btn try-kind", dataset: { kind: key }, onclick: () => show(key) }, name));
+      el("button", { type: "button", dataset: { kind: key }, onclick: () => { picked = true; show(key); } }, name));
+    bar = el("div", { class: "seg", role: "group", "aria-label": "Loại AI" }, tabs);
+    lead = el("p", { class: "lead" });
+    empty = el("p", { class: "soft try-empty" }, "Khi có model, bạn thử được ngay ở đây.");
     host = el("div", null);
     results = el("div", { class: "try-results" });
     root.classList.add("try-root");
-    root.replaceChildren(el("div", { class: "try-kinds", role: "group", "aria-label": "Loại AI" }, tabs), host, results);
+    root.replaceChildren(lead, bar, empty, host, results);
     show(kind);
   }
 
@@ -240,6 +256,18 @@ export function mountTry(root, ctx) {
     }
     for (const [k, panel] of panels) panel.node.hidden = k !== key;
     refresh(panels.get(key));
+    frame();
+  }
+
+  // Chỉ hiện loại có model, và loại đang mở.
+  function frame() {
+    const none = !ctx.models().length;
+    const has = (k) => models(k).length > 0;
+    for (const tab of tabs) tab.hidden = !has(tab.dataset.kind) && !(picked && tab.dataset.kind === kind);
+    bar.hidden = none || tabs.filter((tab) => !tab.hidden).length < 2;
+    host.hidden = none;
+    empty.hidden = !none || !ctx.ready();
+    lead.textContent = !none ? LEADS[kind] : ctx.ready() ? "Chưa có model nào." : "Đang đọc danh sách model…";
   }
 
   function refresh(panel, wanted) {
@@ -260,6 +288,19 @@ export function mountTry(root, ctx) {
         el("option", { value, disabled: Boolean(disabled) }, text)));
     }
     if (pick) panel.select.value = pick;
+    // Ít model thì mỗi model một nút, như trong bản mẫu; ô chọn vẫn giữ giá trị.
+    const few = items.length <= FEW;
+    panel.pick.hidden = few;
+    panel.few.hidden = !few || !items.length;
+    if (panel.fewShown !== shown) {
+      panel.fewShown = shown;
+      const held = panel.few.contains(document.activeElement) && document.activeElement.dataset.model;
+      panel.few.replaceChildren(...items.map(([value, text, disabled]) => el("button", {
+        type: "button", disabled: Boolean(disabled), dataset: { model: value },
+        onclick: () => { panel.select.value = value; sync(panel); },
+      }, text.replace(" (đang bận)", ""))));
+      if (held) [...panel.few.children].find((b) => b.dataset.model === held)?.focus();
+    }
     sync(panel);
   }
 
@@ -267,8 +308,9 @@ export function mountTry(root, ctx) {
     const model = modelOf(panel);
     const off = !model || model.status === "offline";
     const chosen = panel.select.value;
+    for (const b of panel.few.children) b.setAttribute("aria-pressed", String(b.dataset.model === chosen));
     const note = !model ? (chosen ? `Model ${chosen} không còn trong danh sách, hãy chọn model khác.`
-      : "Hiện không có model loại này. Bấm kiểm tra lại ở đầu trang.")
+      : "Hiện không có model loại này. Bấm “Kiểm tra lại” ở cuối trang.")
       : model.status === "offline" ? `Model đang tắt: ${ctx.reasonText(model)}`
       : model.status === "busy" ? "Model đang bận: yêu cầu có thể phải chờ." : "";
     if (panel.note.textContent !== note) panel.note.textContent = note;
@@ -280,24 +322,26 @@ export function mountTry(root, ctx) {
   }
 
   const field = (label, control, hint) =>
-    el("label", { class: "field" }, el("span", null, label), control, hint && el("span", { class: "muted" }, hint));
-  const area = (rows, props) => el("textarea", { rows, class: "try-input", ...props });
+    el("label", { class: "try-field" }, el("span", { class: "label" }, label), control, hint && el("small", { class: "soft" }, hint));
+  const area = (rows, props) => el("textarea", { rows, class: "field", ...props });
   const options = (values, first) =>
     [first && el("option", { value: "" }, first), ...values.map((v) => el("option", { value: v }, v))];
-  const pickFile = (accept) => el("input", { type: "file", accept, class: "try-input" });
+  const pickFile = (accept) => el("input", { type: "file", accept, class: "field" });
 
   function buildPanel(key) {
     const panel = { kind: key };
-    panel.select = el("select", { class: "try-input", onchange: () => sync(panel) });
-    panel.note = el("p", { class: "notice", role: "status" });
-    panel.problem = el("p", { class: "error", role: "alert", hidden: true });
-    panel.send = el("button", { type: "submit", class: "btn btn-primary" }, "Gửi");
-    panel.actions = el("div", { class: "row try-actions" }, panel.send);
+    panel.select = el("select", { class: "field", onchange: () => sync(panel) });
+    panel.pick = field("Model", panel.select);
+    panel.few = el("div", { class: "seg", role: "group", "aria-label": "Model" });
+    panel.note = el("p", { class: "try-note warn", role: "status" });
+    panel.problem = el("p", { class: "bad", role: "alert", hidden: true });
+    panel.send = el("button", { type: "submit", class: "btn go" }, SEND[key]);
+    panel.actions = el("div", { class: "row" }, panel.send);
     const body = FORMS[key](panel);
     panel.node = el("form", {
-      class: "card try-panel", noValidate: true,
+      class: "try-panel", noValidate: true, dataset: { kind: key },
       onsubmit: (event) => { event.preventDefault(); submit(panel); },
-    }, field("Model", panel.select), panel.note, body, panel.problem, panel.actions, panel.confirm);
+    }, panel.few, panel.pick, panel.note, key === "chat" ? body : [body, panel.problem, panel.actions], panel.confirm);
     return panel;
   }
 
@@ -334,32 +378,33 @@ export function mountTry(root, ctx) {
     chat(panel) {
       let history = [];
       let stopper;
-      const log = el("div", { class: "try-log", role: "log", "aria-label": "Cuộc trò chuyện" });
-      const state = el("p", { class: "muted", role: "status" });
-      const input = area(3, {
+      const log = el("div", { class: "talk", role: "log", "aria-label": "Cuộc trò chuyện" });
+      const state = el("p", { class: "soft", role: "status" });
+      const input = el("textarea", {
+        rows: 1, "aria-label": "Tin nhắn", placeholder: "Nhập tin nhắn", title: "Enter để gửi, Shift + Enter để xuống dòng",
         onkeydown: (e) => {
           if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(panel); }
         },
       });
-      const stopButton = el("button", { type: "button", class: "btn btn-danger", hidden: true, onclick: () => stopper.abort() }, "Dừng");
+      const stopButton = el("button", { type: "button", class: "btn del", hidden: true, onclick: () => stopper.abort() }, "Dừng");
       const fresh = el("button", {
-        type: "button", class: "btn",
-        onclick: () => { stopper?.abort(); history = []; log.replaceChildren(); state.textContent = ""; panel.problem.hidden = true; },
+        type: "button", class: "btn", hidden: true,
+        onclick: () => { stopper?.abort(); history = []; log.replaceChildren(); state.textContent = ""; panel.problem.hidden = true; fresh.hidden = true; input.focus(); },
       }, "Cuộc trò chuyện mới");
-      panel.actions.append(stopButton, fresh);
 
       panel.run = (model) => {
         const question = required(input, "Hãy nhập câu hỏi.");
         const turn = [...history, { role: "user", content: question }];
-        const answer = el("div", { class: "try-text" });
-        const mine = [
-          el("div", { class: "try-msg try-user" }, el("strong", null, "Bạn"), el("div", { class: "try-text" }, question)),
-          el("div", { class: "try-msg" }, el("strong", null, model), answer),
-        ];
+        const answer = el("p", { class: "it try-text" });
+        const mine = [el("p", { class: "me try-text" }, el("span", { class: "hush" }, "Bạn: "), question), answer];
         log.append(...mine);
-        log.scrollTop = log.scrollHeight;
+        const loading = modelOf(panel)?.status === "loadable";
+        const started = Date.now();
+        let where = "";
         input.value = "";
-        state.textContent = "Đang trả lời…";
+        fresh.hidden = false;
+        state.textContent = loading ? "Đang nạp model, lần đầu có thể lâu…" : "Đang trả lời…";
+        state.scrollIntoView({ block: "nearest" });
         stopper = new AbortController();
         const { signal } = stopper;
         const here = history;
@@ -376,6 +421,7 @@ export function mountTry(root, ctx) {
             });
             if (!res.ok) failure = await httpError(res);
             else {
+              where = ctx.machine(res.headers.get("X-AI-Machine"));
               const reader = res.body.getReader();
               const decoder = new TextDecoder();
               const parser = sseParser((data) => {
@@ -384,9 +430,10 @@ export function mountTry(root, ctx) {
                 if (event.error !== undefined) failure = `Lỗi giữa chừng: ${event.error || "không có thông báo"}`;
                 if (event.text) {
                   // Chỉ cuộn theo khi người đọc đang ở cuối.
-                  const atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+                  const atEnd = panel.node.getBoundingClientRect().bottom < innerHeight + 40;
+                  if (loading && !answer.firstChild) state.textContent = "Đang trả lời…";
                   answer.append(event.text);
-                  if (atEnd) log.scrollTop = log.scrollHeight;
+                  if (atEnd) panel.node.scrollIntoView({ block: "end" });
                 }
                 if (event.done) finished = true;
                 if (event.cut) cut = true;
@@ -412,18 +459,20 @@ export function mountTry(root, ctx) {
             input.value = question;
             if (!text) mine.forEach((node) => node.remove());
           }
-          state.textContent = failure ? "" : signal.aborted ? "Đã dừng." : outcome.message;
+          fresh.hidden = !log.firstChild;
+          state.textContent = failure ? "" : signal.aborted ? "Đã dừng." : !outcome.ok ? outcome.message
+            : `${model}${where ? ` trên ${where}` : ""}, trả lời trong ${decimal(Math.round((Date.now() - started) / 100) / 10)} giây`;
           if (failure) fail(panel.problem, failure);
         });
       };
-      return [log, state, field("Câu hỏi", input, "Enter để gửi, Shift + Enter để xuống dòng.")];
+      return [log, state, panel.problem, el("div", { class: "paste ask" }, input, panel.send), el("div", { class: "row try-more" }, stopButton, fresh)];
     },
 
     image(panel) {
       const prompt = area(3);
-      const ratio = el("select", { class: "try-input" }, options(IMAGE_RATIOS, "Mặc định"));
+      const ratio = el("select", { class: "field" }, options(IMAGE_RATIOS, "Mặc định"));
       const ratioField = field("Tỉ lệ khung hình", ratio);
-      const warn = el("p", { class: "muted" }, "Giữ trang này mở tới khi có ảnh: tải lại trang là mất kết quả.");
+      const warn = el("p", { class: "soft" }, "Giữ trang này mở tới khi có ảnh: tải lại trang là mất kết quả.");
       panel.onModel = (id) => {
         ratioField.hidden = !takesRatio(id);
         warn.hidden = id.startsWith("muse-");
@@ -442,10 +491,10 @@ export function mountTry(root, ctx) {
 
     video(panel) {
       const prompt = area(3);
-      const seconds = el("input", { type: "number", class: "try-input", inputMode: "numeric" });
-      const ratio = el("select", { class: "try-input" });
-      const resolution = el("select", { class: "try-input" });
-      const secondsHint = el("span", { class: "muted" });
+      const seconds = el("input", { type: "number", class: "field", inputMode: "numeric" });
+      const ratio = el("select", { class: "field" });
+      const resolution = el("select", { class: "field" });
+      const secondsHint = el("span", { class: "soft" });
       const secondsField = field("Thời lượng (giây)", seconds);
       secondsField.append(secondsHint);
       const ratioField = field("Tỉ lệ khung hình", ratio);
@@ -473,11 +522,11 @@ export function mountTry(root, ctx) {
       };
       const close = () => { panel.confirm.hidden = true; sync(panel); };
       const cancel = el("button", { type: "button", class: "btn", onclick: () => { close(); panel.send.focus(); } }, "Thôi, không tạo");
-      panel.confirm = el("div", { class: "notice try-confirm", hidden: true, role: "group", "aria-label": "Xác nhận dùng credit" },
+      panel.confirm = el("div", { class: "say try-confirm", hidden: true, role: "group", "aria-label": "Xác nhận dùng credit" },
         el("p", null, "Video này dùng credit Google Flow của chủ hub. Mỗi lần gửi là một video mới và mất credit lần nữa, không huỷ được."),
         el("div", { class: "row" },
           el("button", {
-            type: "button", class: "btn btn-primary",
+            type: "button", class: "btn go",
             onclick: () => {
               if (panel.confirm.hidden) return;
               panel.confirm.hidden = true;
@@ -493,7 +542,7 @@ export function mountTry(root, ctx) {
         sync(panel);
         cancel.focus();
       };
-      return [field("Mô tả video", prompt), secondsField, ratioField, resolutionField];
+      return [field("Mô tả video", prompt), el("div", { class: "try-few" }, secondsField, ratioField, resolutionField)];
     },
 
     stt(panel) {
@@ -551,7 +600,7 @@ export function mountTry(root, ctx) {
         card.say("Đang hỏi. Nếu D3 đang tắt, lần đầu chờ tới 2 phút.");
         locked(panel, () => direct(card, "/v1/systemone", json(body), (out) => {
           const answer = out.answers?.q;
-          if (!answer || answer.error) return card.body.append(el("p", { class: "error" }, answer?.error || "Hub không trả câu trả lời."));
+          if (!answer || answer.error) return card.body.append(el("p", { class: "bad" }, answer?.error || "Hub không trả câu trả lời."));
           card.body.append(rowList(decisionRows(answer).map((r) => ({ name: r.name, value: percent(r.value), bar: r.value }))), details(out));
         }));
       };
@@ -567,11 +616,11 @@ export function mountTry(root, ctx) {
 
   function newCard(type, model, prompt, started = Date.now()) {
     const status = el("p", { role: "status", class: "try-status" });
-    const clock = el("p", { class: "muted" });
+    const clock = el("p", { class: "soft" });
     const body = el("div", { class: "try-body" });
-    const node = el("article", { class: "card try-card", dataset: { type } },
-      el("h3", { class: "try-title" }, `${TITLE[type]}: ${model}`),
-      prompt && el("p", { class: "muted try-text" }, prompt.length > 160 ? prompt.slice(0, 160) + "…" : prompt),
+    const node = el("article", { class: "try-card", dataset: { type } },
+      el("div", { class: "row" }, el("span", { class: `tag ${tone({ music: "local" }[type] || type)}` }), el("h2", null, `${TITLE[type]}: ${model}`)),
+      prompt && el("p", { class: "soft try-text" }, prompt.length > 160 ? prompt.slice(0, 160) + "…" : prompt),
       status, clock, body);
     results.prepend(node);
     const tick = () => { clock.textContent = `Đã ${duration(Date.now() - started)}`; };
@@ -581,7 +630,7 @@ export function mountTry(root, ctx) {
     tick();
     const say = (text, bad) => {
       if (status.textContent !== text) status.textContent = text;
-      status.className = bad ? "try-status error" : "try-status";
+      status.className = bad ? "try-status bad" : "try-status";
     };
     say("Đang chờ hub trả lời…");
     return {
@@ -633,7 +682,7 @@ export function mountTry(root, ctx) {
     if (!out.id) return fail(card, "Hub không trả mã tác vụ.");
     const entry = { id: String(out.id), kind: type, model, start: Date.now(), prompt: prompt.slice(0, 80) };
     save([...saved().filter((e) => e.id !== entry.id), entry]);
-    watch(entry, card);
+    watch(entry, card, out);
   }
 
   const saved = () => {
@@ -659,13 +708,13 @@ export function mountTry(root, ctx) {
     if (!document.hidden) timer = setTimeout(done, ms);
   });
 
-  async function watch(entry, card) {
+  async function watch(entry, card, first) {
     const { path, every } = POLL[entry.kind];
     const signal = life.signal;
-    const busy = (status) => card.say(entry.kind === "music" ? "Đang chờ hoặc đang chạy trên máy…"
-      : status === "queued" ? "Đang xếp hàng…" : "Đang tạo…");
+    const busy = (job) => card.say(entry.kind === "music" ? queueText(job) || "Đang chờ hoặc đang chạy trên máy…"
+      : job.status === "queued" ? "Đang xếp hàng…" : "Đang tạo…");
     watching.add(entry.id);
-    busy("queued");
+    busy({ ...first, status: "queued" });
     while (!signal.aborted) {
       await nextTurn(every, signal);
       if (signal.aborted) return;
@@ -685,13 +734,13 @@ export function mountTry(root, ctx) {
       if (!res.ok && (res.status >= 500 || res.status === 429)) card.say(`${message} Đang hỏi lại…`, true);
       else if (!res.ok || out.status === "failed") {
         forget(entry.id);
-        return fail(card, message || `Không thành công: ${errorMessage(out) || "hub không nói lý do"}`);
+        return fail(card, message || ENDS[out.reason] || `Không thành công: ${errorMessage(out) || "hub không nói lý do"}`);
       } else if (out.status === "completed") {
         card.done(entry.kind === "music" &&
-          `máy ${out.machine || "không rõ"}${typeof out.seconds === "number" ? ` xử lý ${duration(out.seconds * 1000)}` : ""}`);
+          `máy ${ctx.machine(out.machine_id, out.machine) || "không rõ"}${typeof out.seconds === "number" ? ` xử lý ${duration(out.seconds * 1000)}` : ""}`);
         ({ image: showImage, video: showVideo, music: showMusic })[entry.kind](card, out);
         return forgetWhenSeen(entry.id, card.node);
-      } else busy(out.status);
+      } else busy(out);
     }
   }
 
@@ -721,14 +770,14 @@ export function mountTry(root, ctx) {
     const url = item.url || out.url;
     const path = mediaPath(url, location.origin);
     const image = path ? { src: path, ext: path.split(".").pop() } : imageData(item.b64_json);
-    if (!image) return card.body.append(url ? link(url) : el("p", { class: "error" }, "Hub không trả ảnh."));
+    if (!image) return card.body.append(url ? link(url) : el("p", { class: "bad" }, "Hub không trả ảnh."));
     card.body.append(el("img", { class: "try-media", src: image.src, alt: "Ảnh vừa tạo" }), download(image.src, `ai-hub-anh.${image.ext}`));
   }
 
   function showVideo(card, out) {
     const url = out.url || out.data?.[0]?.url;
     const path = mediaPath(url, location.origin);
-    if (!path) return card.body.append(url ? link(url) : el("p", { class: "error" }, "Hub không trả video."));
+    if (!path) return card.body.append(url ? link(url) : el("p", { class: "bad" }, "Hub không trả video."));
     card.body.append(el("video", { class: "try-media", src: path, controls: true, preload: "metadata" }), download(path, "ai-hub-video.mp4"));
   }
 
@@ -738,22 +787,25 @@ export function mountTry(root, ctx) {
   const rowList = (rows) => el("ul", { class: "try-rows" }, rows.map((r) => el("li", null,
     el("span", { class: "try-name" }, r.name), el("strong", null, r.value),
     r.bar !== undefined && el("progress", { max: 1, value: r.bar, "aria-label": r.name }),
-    r.note && el("span", { class: "muted try-note" }, r.note))));
+    r.note && el("span", { class: "soft" }, r.note))));
 
   function showMusic(card, out) {
     const { rows, text } = musicSummary(card.model, out.result);
     card.body.append(...[
       text && el("div", { class: "try-text" }, text),
-      text && el("p", { class: "muted" }, "Model có thể nói sai rất chắc chắn (nhịp, hợp âm). Đừng dùng số của nó như số đo."),
+      text && el("p", { class: "soft" }, "Model có thể nói sai rất chắc chắn (nhịp, hợp âm). Đừng dùng số của nó như số đo."),
       rows.length && rowList(rows),
-      rows.length && el("p", { class: "muted" }, "Điểm dùng để so các bài với nhau, không phải điểm tuyệt đối."),
+      rows.length && el("p", { class: "soft" }, "Điểm dùng để so các bài với nhau, không phải điểm tuyệt đối."),
       details(out.result),
     ].filter(Boolean));
   }
 
   const update = () => {
     start();
+    const first = Object.keys(KINDS).find((k) => models(k).length);
+    if (!picked && first && !models(kind).length) show(first);
     for (const panel of panels.values()) refresh(panel);
+    frame();
     resume();
   };
   update();
@@ -763,6 +815,7 @@ export function mountTry(root, ctx) {
       start();
       const model = ctx.models().find((m) => m.id === modelId);
       if (model && Object.hasOwn(KINDS, model.kind)) {
+        picked = true;
         show(model.kind);
         refresh(panels.get(model.kind), modelId);
       }

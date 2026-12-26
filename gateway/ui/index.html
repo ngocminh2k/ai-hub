@@ -4,85 +4,79 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>AI Hub</title>
+<title>__HUB_MACHINE__ · AI Hub</title>
 <link rel="icon" href="data:,">
+<link rel="stylesheet" href="/ui/fonts/fonts.css">
 <link rel="stylesheet" href="/ui/app.css">
 <link rel="stylesheet" href="/ui/try.css">
 <script type="module" src="/ui/app.js"></script>
 </head>
 <body>
-<header>
-  <div class="bar">
-    <h1>AI Hub</h1>
-    <nav class="row" aria-label="Liên kết">
-      <a href="/docs">Tài liệu API</a>
-      <span><a href="http://localhost:18610/admin" target="_blank" rel="noopener">Muse và Flow</a>
-        <small class="muted">chỉ mở trên máy chủ __HUB_MACHINE__</small></span>
-      <button type="button" id="logout" class="btn" hidden>Đăng xuất</button>
-    </nav>
+<noscript>
+  <div class="solo">
+    <h1>Cần bật JavaScript</h1>
+    <p class="lead">Trang quản lý không chạy khi tắt JavaScript. Tài liệu vẫn đọc được:
+      <a href="/docs">/docs</a>, <a href="/llms.txt">/llms.txt</a>, <a href="/openapi.json">/openapi.json</a>.</p>
   </div>
-  <div id="tabs" class="bar" role="tablist" aria-label="Mục" hidden>
-    <button type="button" role="tab" id="tab-tong-quan" aria-controls="tong-quan">Tổng quan</button>
-    <button type="button" role="tab" id="tab-model" aria-controls="model">Model</button>
-    <button type="button" role="tab" id="tab-dung-thu" aria-controls="dung-thu">Dùng thử</button>
-  </div>
-</header>
-<main>
-  <noscript>
-    <p class="notice">Trang quản lý cần bật JavaScript. Tài liệu vẫn đọc được:</p>
-    <ul>
-      <li><a href="/docs">/docs</a></li>
-      <li><a href="/llms.txt">/llms.txt</a></li>
-      <li><a href="/openapi.json">/openapi.json</a></li>
-    </ul>
-  </noscript>
+</noscript>
 
-  <form id="login" class="card" hidden>
-    <h2>Đăng nhập</h2>
-    <p class="field">
-      <label for="key">Key của hub</label>
-      <input id="key" type="password" autocomplete="off" required spellcheck="false">
-    </p>
-    <p><label><input id="remember" type="checkbox"> Nhớ trên máy này</label></p>
-    <p class="muted">Lấy key trên máy chủ __HUB_MACHINE__, trong file
-      <code class="mono">%USERPROFILE%\.nats-lan\router-key.txt</code>.</p>
-    <p id="login-message" class="error" role="alert"></p>
-    <button type="submit" id="login-button" class="btn btn-primary">Đăng nhập</button>
+<main id="login" class="solo" hidden>
+  <div class="brand"><span class="logo"></span>AI Hub</div>
+  <h1>Vào hub <span id="hub-name">__HUB_MACHINE__</span></h1>
+  <p class="lead">Mở link đăng nhập hoặc quét mã QR ở mục Tổng quan trên một máy đã vào được. Không có thì gõ key của hub.</p>
+  <form id="login-form">
+    <label class="label" for="key">Key của hub</label>
+    <input id="key" class="field" type="password" autocomplete="off" required spellcheck="false" aria-describedby="key-where">
+    <label class="tick"><input id="remember" type="checkbox" checked>Nhớ trên máy này</label>
+    <p id="login-message" class="bad" role="alert"></p>
+    <button type="submit" id="login-button" class="btn go">Đăng nhập</button>
   </form>
-
-  <div id="app" hidden>
-    <div class="row status">
-      <button type="button" id="recheck" class="btn">Kiểm tra lại</button>
-      <span id="checked" class="muted" aria-live="polite"></span>
-    </div>
-    <p id="problem" class="error" role="alert"></p>
-
-    <section id="tong-quan" role="tabpanel" aria-labelledby="tab-tong-quan">
-      <h2>Cần chú ý</h2>
-      <div id="attention" aria-live="polite"></div>
-      <h2>Máy</h2>
-      <div id="machines"></div>
-      <h2>Thêm máy</h2>
-      <div class="card">
-        <p>Chạy lệnh này trong PowerShell <strong>trên máy chủ __HUB_MACHINE__</strong>, rồi làm theo hướng dẫn hiện ra.</p>
-        <pre class="mono"><code id="invite">powershell -NoProfile -ExecutionPolicy Bypass -File "__HUB_DIR__\invite.ps1"</code></pre>
-        <div class="row">
-          <button type="button" id="copy" class="btn">Chép lệnh</button>
-          <span id="copied" class="muted" aria-live="polite"></span>
-        </div>
-      </div>
-    </section>
-
-    <section id="model" role="tabpanel" aria-labelledby="tab-model" hidden>
-      <p class="field">
-        <label for="filter">Lọc theo tên model</label>
-        <input id="filter" type="search" autocomplete="off" spellcheck="false">
-      </p>
-      <div id="models"></div>
-    </section>
-
-    <section id="dung-thu" role="tabpanel" aria-labelledby="tab-dung-thu" hidden></section>
-  </div>
+  <p id="key-where" class="soft"><small>Key nằm trên máy chủ __HUB_MACHINE__, trong file
+    <code>.nats-lan/router-key.txt</code> ở thư mục người dùng.</small></p>
 </main>
+
+<div id="app" class="app" hidden>
+  <aside class="side">
+    <div class="brand"><span class="logo"></span><span>AI Hub<small id="hub" class="soft">__HUB_MACHINE__</small></span></div>
+    <nav id="nav" aria-label="Mục">
+      <a href="#tong-quan" data-icon="home">Tổng quan</a>
+      <a href="#model" data-icon="model">Model</a>
+      <a href="#dung-thu" data-icon="talk">Dùng thử</a>
+    </nav>
+    <div class="foot"><button type="button" id="invite" class="btn">Mời máy</button></div>
+  </aside>
+  <main>
+    <p id="announce" class="hush" role="status"></p>
+    <div id="view-tong-quan">
+      <div id="headline"></div>
+      <div id="machines" class="shelf"></div>
+      <section id="elsewhere" class="cols">
+        <div id="queue"></div>
+        <div id="reach"></div>
+      </section>
+      <section id="use"></section>
+    </div>
+    <div id="view-model" hidden>
+      <h1 tabindex="-1">Model</h1>
+      <p id="model-lead" class="lead"></p>
+      <div id="find" class="paste"><input id="filter" type="search" aria-label="Lọc theo tên model" placeholder="Lọc theo tên model" autocomplete="off" spellcheck="false"></div>
+      <div id="models"></div>
+    </div>
+    <div id="view-dung-thu" hidden>
+      <h1 tabindex="-1">Dùng thử</h1>
+      <div id="dung-thu"></div>
+    </div>
+    <footer>
+      <button type="button" id="recheck" class="link">Kiểm tra lại</button>
+      <a href="/docs">Tài liệu API</a>
+      <span id="muse" hidden><a href="http://localhost:18610/admin" target="_blank" rel="noopener">Muse và Flow</a>
+        (chỉ mở được trên máy chủ)</span>
+      <button type="button" id="logout" class="link">Đăng xuất</button>
+      <span id="checked"></span>
+    </footer>
+  </main>
+</div>
+
+<dialog id="dialog" aria-labelledby="dialog-title"></dialog>
 </body>
 </html>

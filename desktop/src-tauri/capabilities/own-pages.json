@@ -1,0 +1,22 @@
+{
+  "identifier": "own-pages",
+  "description": "What the pages that come with the app may ask of it. The hub's page is not local, so it gets nothing.",
+  "windows": [
+    "main"
+  ],
+  "local": true,
+  "permissions": [
+    "allow-state",
+    "allow-about",
+    "allow-hubs",
+    "allow-facts",
+    "allow-check",
+    "allow-allow",
+    "allow-begin",
+    "allow-join",
+    "allow-change",
+    "allow-autostart",
+    "allow-pick-folder",
+    "allow-act"
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "release": {
+    "url": "https://raw.githubusercontent.com/ngocminh2k/ai-hub/main/release.json",
+    "page": "https://github.com/ngocminh2k/ai-hub/releases"
+  },
+  "processes": [
+    {"id": "nats", "roles": ["host"], "exe": "{bin}/nats-server",
+     "args": ["-c", "{state}/nats.conf", "-a", "{bind}"],
+     "cwd": "{state}", "ready": "tcp:{nats_port}", "stop": "end"},
+    {"id": "registry", "roles": ["host"], "exe": "{python}",
+     "args": ["-B", "-s", "-m", "hub.registry", "--app"],
+     "cwd": "{app}", "after": ["nats"], "ready": "line", "stop": "line", "stop_seconds": 10},
+    {"id": "router", "roles": ["host"], "exe": "{python}",
+     "args": ["-B", "-s", "{app}/gateway/router.py", "--app"],
+     "cwd": "{app}",
+     "env": {"AI_GATEWAY_HOST": "{bind}", "AI_GATEWAY_PORT": "{router_port}",
+             "AI_ROUTER_KEY_FILE": "{state}/router-key.txt"},
+     "after": ["nats"], "ready": "line", "stop": "line", "stop_seconds": 10},
+    {"id": "worker", "roles": ["host", "worker"], "exe": "{python}",
+     "args": ["-B", "-s", "-m", "hub.worker", "--app"],
+     "cwd": "{app}", "after": ["nats"], "ready": "line", "stop": "line", "stop_seconds": 10}
+  ]
+}
