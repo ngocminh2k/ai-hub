@@ -1,5 +1,7 @@
 ﻿# AI Hub (LAN, trên NATS)
 
+> **Repo này chưa tự chạy được khi vừa tải về:** còn phải tự cài NATS, model và các dịch vụ phía sau. Kế hoạch để chỉ cần một file cài và dán link Hugging Face là dùng được: [`KE-HOACH.md`](KE-HOACH.md).
+
 Một địa chỉ trong mạng LAN cho mọi loại AI. File này dành cho người **vận hành** hub.
 
 - **Muốn gọi hub từ phần mềm khác:** đọc [`docs/API.md`](docs/API.md), hoặc mở `http://ai-hub.local:8131/docs` trên máy bất kỳ trong LAN.
