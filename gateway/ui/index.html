@@ -57,10 +57,22 @@
       <section id="use"></section>
     </div>
     <div id="view-model" hidden>
-      <h1 tabindex="-1">Model</h1>
-      <p id="model-lead" class="lead"></p>
-      <div id="find" class="paste"><input id="filter" type="search" aria-label="Lọc theo tên model" placeholder="Lọc theo tên model" autocomplete="off" spellcheck="false"></div>
-      <div id="models"></div>
+      <div id="place" hidden></div>
+      <div id="model-list">
+        <h1 id="model-title" tabindex="-1">Model</h1>
+        <p id="model-lead" class="lead"></p>
+        <form id="paste" class="paste" novalidate>
+          <input id="source" type="text" inputmode="url" aria-label="Link Hugging Face" placeholder="Dán link Hugging Face vào đây" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="look-problem">
+          <button type="submit" id="look" class="btn go">Xem model</button>
+        </form>
+        <p id="look-state" class="soft" role="status"></p>
+        <p id="look-problem" class="bad" role="alert"></p>
+        <p id="model-note" class="soft"></p>
+        <div id="installing"></div>
+        <div id="find" class="after"><input id="filter" class="field" type="search" aria-label="Lọc theo tên model" placeholder="Lọc theo tên model" autocomplete="off" spellcheck="false"></div>
+        <div id="models"></div>
+        <div id="recipes"></div>
+      </div>
     </div>
     <div id="view-dung-thu" hidden>
       <h1 tabindex="-1">Dùng thử</h1>

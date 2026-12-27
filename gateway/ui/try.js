@@ -76,9 +76,23 @@ export function errorMessage(body) {
   return (typeof e === "string" ? e : e?.message || "") || "";
 }
 
-export function errorText(status, raw, retryAfter) {
+const CALLS = { // reason của một lần gọi model của hub không thành
+  busy: "Model đang bận", line_full: "Quá nhiều việc đang chờ model này", caller_full: "Bạn đang có quá nhiều việc chờ model này",
+  stopping: "Máy giữ model đang dừng", load_failed: "Model không nạp lên được. Xem nhật ký trên máy giữ nó.",
+  model_failed: "Model hỏng giữa chừng. Thử gửi lại.", machine_lost: "Máy giữ model ngừng trả lời giữa chừng.",
+  hub_unreachable: "Hub đang mất kết nối. Thử lại sau ít giây.",
+};
+
+/** asleep: câu nêu máy giữ model, dùng khi máy đó không trả lời. */
+export function errorText(status, raw, retryAfter, asleep) {
   let message = "";
-  try { message = errorMessage(JSON.parse(raw)); } catch { /* không phải JSON */ }
+  try {
+    const body = JSON.parse(raw);
+    const reason = body?.error?.reason;
+    if (reason === "model_offline" && asleep) return asleep;
+    if (Object.hasOwn(CALLS, reason)) return CALLS[reason] + (/[.]$/.test(CALLS[reason]) ? "" : `, thử lại sau ${retryAfter || 10} giây.`);
+    message = errorMessage(body);
+  } catch { /* không phải JSON */ }
   message ||= String(raw || "").slice(0, 300) || "không có thông báo";
   const wait = retryAfter ? ` Hub bảo thử lại sau ${retryAfter} giây.` : "";
   return `Lỗi ${status}: ${message}${wait}`;
@@ -236,7 +250,7 @@ export function mountTry(root, ctx) {
       el("button", { type: "button", dataset: { kind: key }, onclick: () => { picked = true; show(key); } }, name));
     bar = el("div", { class: "seg", role: "group", "aria-label": "Loại AI" }, tabs);
     lead = el("p", { class: "lead" });
-    empty = el("p", { class: "soft try-empty" }, "Khi có model, bạn thử được ngay ở đây.");
+    empty = el("p", { class: "try-empty" }, el("button", { type: "button", class: "btn go", onclick: () => ctx.install() }, "Cài model"));
     host = el("div", null);
     results = el("div", { class: "try-results" });
     root.classList.add("try-root");
@@ -265,9 +279,10 @@ export function mountTry(root, ctx) {
     const has = (k) => models(k).length > 0;
     for (const tab of tabs) tab.hidden = !has(tab.dataset.kind) && !(picked && tab.dataset.kind === kind);
     bar.hidden = none || tabs.filter((tab) => !tab.hidden).length < 2;
-    host.hidden = none;
-    empty.hidden = !none || !ctx.ready();
-    lead.textContent = !none ? LEADS[kind] : ctx.ready() ? "Chưa có model nào." : "Đang đọc danh sách model…";
+    const noChat = kind === "chat" && !has("chat") && !panels.get("chat")?.select.value;
+    host.hidden = none || noChat;
+    empty.hidden = !(none || noChat) || !ctx.ready();
+    lead.textContent = !none && !noChat ? LEADS[kind] : ctx.ready() ? "Chưa có model chat." : "Đang đọc danh sách model…";
   }
 
   function refresh(panel, wanted) {
@@ -311,7 +326,7 @@ export function mountTry(root, ctx) {
     for (const b of panel.few.children) b.setAttribute("aria-pressed", String(b.dataset.model === chosen));
     const note = !model ? (chosen ? `Model ${chosen} không còn trong danh sách, hãy chọn model khác.`
       : "Hiện không có model loại này. Bấm “Kiểm tra lại” ở cuối trang.")
-      : model.status === "offline" ? `Model đang tắt: ${ctx.reasonText(model)}`
+      : model.status === "offline" ? (ctx.asleep(model) || `Model đang tắt: ${ctx.reasonText(model)}`)
       : model.status === "busy" ? "Model đang bận: yêu cầu có thể phải chờ." : "";
     if (panel.note.textContent !== note) panel.note.textContent = note;
     panel.note.hidden = !panel.note.textContent;
@@ -419,7 +434,7 @@ export function mountTry(root, ctx) {
               headers: { "Content-Type": "application/json", "X-9Router-Token-Saver": "off" },
               body: JSON.stringify(chatBody(model, turn)),
             });
-            if (!res.ok) failure = await httpError(res);
+            if (!res.ok) failure = await httpError(res, ctx.models().find((m) => m.id === model));
             else {
               where = ctx.machine(res.headers.get("X-AI-Machine"));
               const reader = res.body.getReader();
@@ -650,8 +665,8 @@ export function mountTry(root, ctx) {
     ctx.failed();
   }
 
-  const httpError = async (res) =>
-    errorText(res.status, await res.text().catch(() => ""), res.headers.get("Retry-After"));
+  const httpError = async (res, model) =>
+    errorText(res.status, await res.text().catch(() => ""), res.headers.get("Retry-After"), model && ctx.asleep(model, true));
 
   const json = (body) => ({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 

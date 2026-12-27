@@ -203,20 +203,26 @@ def fresh_hub():
     page = open_page(f"#key={KEY}")
     head = page.locator("#headline")
     expect(head.locator("h1")).to_have_text("Hub đã chạy")
-    expect(head).to_contain_text("mời thêm máy")
+    expect(head).to_contain_text("cài model đầu tiên")
     expect(head.locator(".say")).to_have_count(0)
-    expect(head.get_by_role("button", name="Mời máy")).to_be_visible()
+    expect(page.get_by_role("button", name="Mời máy")).to_be_visible()
     for word in ("9router", "Muse", "Flow", "D3", "d3", "Docker"):
         expect(page.locator("#view-tong-quan")).not_to_contain_text(word)
     expect(page.locator("#muse")).to_be_hidden()
     assert page.locator("#announce").text_content() == "Hub đã chạy"
-    go(page, "model")
+    head.get_by_role("button", name="Cài model").click()
+    expect(page.locator("#source")).to_be_focused()
+    expect(page.locator("#view-model h1:visible")).to_have_text("Dán link để cài model đầu tiên")
+    expect(page.locator("#view-model")).to_contain_text("Chưa có model nào")
+    expect(page.locator("#view-model")).not_to_contain_text("công thức")
     expect(page.locator("#models li").filter(has_text="9router")).to_contain_text("Chưa cài")
     expect(page.locator("#models li").filter(has_text="Muse và Flow")).to_contain_text("Chưa cài")
     expect(page.locator("#models .bad")).to_have_count(0)
     go(page, "dung-thu")
-    expect(page.locator("#dung-thu")).to_contain_text("Khi có model")
-    expect(page.locator("#dung-thu button:visible")).to_have_count(0)
+    expect(page.locator("#dung-thu")).to_contain_text("Chưa có model chat")
+    expect(page.locator("#dung-thu button:visible")).to_have_text(["Cài model"])
+    page.locator("#dung-thu button:visible").click()
+    expect(page.locator("#source")).to_be_focused()
 
     hub("ok(nine, 'GET', '/v1/models', body={'data': [{'id': 'cx/a'}]})")
     page.click("#recheck")
@@ -395,25 +401,75 @@ def invite():
         dialog.get_by_role("button", name="Đóng").click()
 
 
+FOCUS = """() => { const n = document.activeElement, s = getComputedStyle(n), p = n.closest(".paste");
+  return [n.getAttribute("aria-label") || n.innerText.trim() || n.id,
+    (s.outlineStyle !== "none" && parseFloat(s.outlineWidth) >= 2)
+      || (p && getComputedStyle(p).boxShadow !== "none")]; }"""
+SMALL = """() => [...document.querySelectorAll("button, a, select, textarea, input, summary")]
+  .filter((n) => n.checkVisibility() && !n.closest("small, p"))
+  .map((n) => [n.closest(".tick, .paste, .place") || n, n]).map(([box, n]) => [box.getBoundingClientRect(), n])
+  .filter(([r]) => r.height < 43.5 || r.width < 24)
+  .map(([r, n]) => `${n.outerHTML.slice(0, 80)} ${r.width}x${r.height}`)"""
+# contrast of every text with the nearest background colour that is not see-through (WCAG 2, 1.4.3)
+FAINT = """() => {
+  const canvas = Object.assign(document.createElement("canvas"), { width: 1, height: 1 })
+    .getContext("2d", { willReadFrequently: true });
+  const rgb = (c) => {
+    canvas.clearRect(0, 0, 1, 1);
+    canvas.fillStyle = c;
+    canvas.fillRect(0, 0, 1, 1);
+    return [...canvas.getImageData(0, 0, 1, 1).data];
+  };
+  const light = (c) => rgb(c).slice(0, 3).map((v) => v / 255)
+    .map((v) => (v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4))
+    .reduce((sum, v, i) => sum + v * [.2126, .7152, .0722][i], 0);
+  const behind = (n) => {
+    while (rgb(getComputedStyle(n).backgroundColor)[3] < 255) n = n.parentElement;
+    return getComputedStyle(n).backgroundColor;
+  };
+  const out = [];
+  for (const n of document.querySelectorAll("body *")) {
+    const texts = [...n.childNodes].filter((t) => t.nodeType === 3 && t.data.trim());
+    const hint = n.placeholder && getComputedStyle(n, "::placeholder").color;
+    if (!n.checkVisibility() || (!texts.length && !hint)) continue;
+    if (n.closest(".hush, :disabled, .off .case, svg")) continue;
+    const s = getComputedStyle(n), px = parseFloat(s.fontSize);
+    const big = px >= 24 || (px >= 18.66 && s.fontWeight >= 700);
+    const [a, b] = [light(hint || s.color), light(behind(n))].sort((x, y) => y - x);
+    const ratio = (a + .05) / (b + .05);
+    if (ratio < (big ? 3 : 4.5))
+      out.push(`${(texts[0]?.data || n.placeholder).trim().slice(0, 40)}: ${ratio.toFixed(2)}`);
+  }
+  return out; }"""
+
+
+def walk(page, until, key="Tab"):
+    """Tab until the control named `until` -> every name on the way."""
+    names = []
+    for _ in range(60):
+        page.keyboard.press(key)
+        name, visible = page.evaluate(FOCUS)
+        assert visible, f"no focus to see on {name!r}"
+        names.append(name)
+        if name == until:
+            return names
+    raise AssertionError(f"{until!r} not reached: {names}")
+
+
+def none(page, find, what):
+    found = page.evaluate(find)
+    assert not found, f"{what}: {found}"
+
+
+def usable(page, what):
+    """Every control can be touched, every text can be read, nothing is cut off."""
+    none(page, SMALL, f"{what}: too small to touch")
+    none(page, FAINT, f"{what}: too little contrast")
+    assert narrow(page), f"{what} scrolls sideways"
+
+
 def keyboard():
     """Everything with the keyboard, what is focused can be seen, and nothing is too small to touch or to read."""
-    focus = """() => { const n = document.activeElement, s = getComputedStyle(n), p = n.closest(".paste");
-      return [n.getAttribute("aria-label") || n.innerText.trim() || n.id,
-        (s.outlineStyle !== "none" && parseFloat(s.outlineWidth) >= 2)
-          || (p && getComputedStyle(p).boxShadow !== "none")]; }"""
-
-    def walk(page, until, key="Tab"):
-        """Tab until the control named `until` -> every name on the way."""
-        names = []
-        for _ in range(60):
-            page.keyboard.press(key)
-            name, visible = page.evaluate(focus)
-            assert visible, f"no focus to see on {name!r}"
-            names.append(name)
-            if name == until:
-                return names
-        raise AssertionError(f"{until!r} not reached: {names}")
-
     page = open_page()
     expect(page.locator("#key")).to_be_focused()
     page.keyboard.type(KEY)
@@ -439,63 +495,412 @@ def keyboard():
     page.keyboard.press("Enter")
     expect(page.locator(".talk .it")).to_have_text("hello")
 
-    small = """() => [...document.querySelectorAll("button, a, select, textarea, input, summary")]
-      .filter((n) => n.checkVisibility() && !n.closest("small, p"))
-      .map((n) => [n.closest(".tick, .paste") || n, n]).map(([box, n]) => [box.getBoundingClientRect(), n])
-      .filter(([r]) => r.height < 43.5 || r.width < 24)
-      .map(([r, n]) => `${n.outerHTML.slice(0, 80)} ${r.width}x${r.height}`)"""
-    # contrast of every text with the nearest background colour that is not see-through (WCAG 2, 1.4.3)
-    faint = """() => {
-      const canvas = Object.assign(document.createElement("canvas"), { width: 1, height: 1 })
-        .getContext("2d", { willReadFrequently: true });
-      const rgb = (c) => {
-        canvas.clearRect(0, 0, 1, 1);
-        canvas.fillStyle = c;
-        canvas.fillRect(0, 0, 1, 1);
-        return [...canvas.getImageData(0, 0, 1, 1).data];
-      };
-      const light = (c) => rgb(c).slice(0, 3).map((v) => v / 255)
-        .map((v) => (v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4))
-        .reduce((sum, v, i) => sum + v * [.2126, .7152, .0722][i], 0);
-      const behind = (n) => {
-        while (rgb(getComputedStyle(n).backgroundColor)[3] < 255) n = n.parentElement;
-        return getComputedStyle(n).backgroundColor;
-      };
-      const out = [];
-      for (const n of document.querySelectorAll("body *")) {
-        const texts = [...n.childNodes].filter((t) => t.nodeType === 3 && t.data.trim());
-        const hint = n.placeholder && getComputedStyle(n, "::placeholder").color;
-        if (!n.checkVisibility() || (!texts.length && !hint)) continue;
-        if (n.closest(".hush, :disabled, .off .case, svg")) continue;
-        const s = getComputedStyle(n), px = parseFloat(s.fontSize);
-        const big = px >= 24 || (px >= 18.66 && s.fontWeight >= 700);
-        const [a, b] = [light(hint || s.color), light(behind(n))].sort((x, y) => y - x);
-        const ratio = (a + .05) / (b + .05);
-        if (ratio < (big ? 3 : 4.5))
-          out.push(`${(texts[0]?.data || n.placeholder).trim().slice(0, 40)}: ${ratio.toFixed(2)}`);
-      }
-      return out; }"""
-    def none(page, find, what):
-        found = page.evaluate(find)
-        assert not found, f"{what}: {found}"
-
     for theme in ("light", "dark"):
         page.emulate_media(color_scheme=theme, reduced_motion="reduce")
         for width in (1180, 390):
             page.set_viewport_size({"width": width, "height": 900})
             for view in ("tong-quan", "model", "dung-thu"):
                 go(page, view)
-                none(page, small, f"{view} at {width}: too small to touch")
-                none(page, faint, f"{view} {theme}: too little contrast")
-                assert narrow(page), f"{view} scrolls sideways at {width}"
+                usable(page, f"{view} at {width}, {theme}")
         go(page, "tong-quan")
         page.locator(".edit").first.click()
-        none(page, small, "dialog"), none(page, faint, "dialog")
+        usable(page, "dialog")
         page.keyboard.press("Escape")
         assert page.locator(".run").first.evaluate("(n) => getComputedStyle(n).animationName") == "none"
         out = open_page(color_scheme=theme)
         expect(out.locator("#login")).to_be_visible()
-        none(out, small, "login"), none(out, faint, "login")
+        usable(out, "login")
+
+
+def paste(page, link, answer=""):
+    """Paste a link and press Enter; `answer`: the title of what comes, else the box says why nothing does."""
+    page.fill("#source", link)
+    page.press("#source", "Enter")
+    if answer:
+        expect(page.locator("#place h1")).to_have_text(answer)
+        expect(page.locator("#place h1")).to_be_focused()
+    return page.locator("#place") if answer else page.locator("#look-problem")
+
+
+def install_a_link():
+    """Cài xong; Máy không có GPU; Lần cài đầu trên một máy; then a chat with it, and no line twice anywhere."""
+    page = open_page(f"#key={KEY}")
+    head, going, rows = page.locator("#headline"), page.locator("#installing"), page.locator("#models li")
+    expect(head).to_contain_text("Bước tiếp theo: cài model đầu tiên.")
+    head.get_by_role("button", name="Cài model").click()
+    expect(page.locator("#model-title")).to_have_text("Dán link để cài model đầu tiên")
+    expect(page.locator("#recipes")).to_be_empty()
+
+    place = paste(page, "https://huggingface.co/org/tiny-GGUF", "Đặt tiny vào máy nào?")
+    expect(place).to_contain_text("Của org, giấy phép mit, dùng để chat. Chưa tải gì cả.")
+    expect(place).to_contain_text("Chỉ cài model từ nguồn bạn tin.")
+    expect(place.get_by_role("link", name="Trang của model")).to_have_attribute("href", re.compile("org/tiny-GGUF"))
+    versions = place.get_by_role("group", name="Bản nén").get_by_role("button")
+    expect(versions).to_have_text(["Q4_K_M 0,3 MB", "Q8_0 0,4 MB"])
+    machines = place.get_by_role("radio")
+    expect(machines).to_have_count(2)
+    expect(place).to_contain_text("chạy bằng CPU nên chậm hơn nhiều")
+    expect(place).to_contain_text("Hub chọn PC-A vì")
+    versions.nth(1).click()
+    expect(versions.nth(1)).to_have_attribute("aria-pressed", "true")
+    expect(place.get_by_role("button", name="Cài vào PC-A, tải 0,4 MB")).to_be_enabled()
+    versions.nth(0).click()
+    place.locator("label").filter(has_text="PC-B").click()
+    assert hub("rig.fetched()") == [], "weights were fetched before anybody agreed"
+
+    # one double click, one model
+    page.evaluate("() => { document.querySelector('.toast')?.remove(); }")
+    place.get_by_role("button", name="Cài vào PC-B, tải 0,3 MB").dblclick()
+    expect(place).to_be_hidden()
+    expect(page.locator("#source")).to_have_value("")
+    going_on = going.get_by_role("article", name="tiny-q4-k-m")
+    expect(going_on.get_by_role("button", name="Dừng và gỡ tiny-q4-k-m")).to_be_focused()
+    hub("b.held('verify')")
+    assert hub("len(rig.get(ADMIN)['models'])") == 1
+    expect(going_on).to_contain_text("Đang chuẩn bị trên PC-B…")
+    expect(rows.filter(has_text="tiny")).to_have_count(0)  # it is above, once
+    go(page, "tong-quan")
+    expect(head).to_contain_text("Đang cài tiny-q4-k-m.")
+    head.get_by_role("button", name="Xem tiến độ").click()
+    hub("b.let_go('verify')")
+    hub("b.held('test')")
+    expect(going_on).to_contain_text("Đang chạy thử trên PC-B…")
+    page.reload()  # nothing of this lives in the page
+    expect(going_on).to_contain_text("Đang chạy thử trên PC-B…")
+    hub("b.let_go('test')")
+    expect(page.locator(".toast")).to_contain_text("tiny-q4-k-m: Sẵn sàng trên PC-B.")
+    expect(going).to_be_empty()
+    row = rows.filter(has_text="tiny-q4-k-m")
+    expect(row).to_have_count(1)
+    expect(row).to_contain_text("PC-B")
+
+    # chat
+    row.get_by_role("button", name="Dùng thử tiny-q4-k-m").click()
+    expect(page.locator("#view-dung-thu")).to_be_visible()
+    tries = page.locator("#dung-thu")
+    assert hub("rig.catalog()") == ["tiny-q4-k-m"]
+    for each in ("select option", "[data-model]"):
+        listed = page.evaluate(f"[...document.querySelectorAll('#dung-thu {each}')].map((n) => n.value || n.dataset.model)")
+        assert listed.count("tiny-q4-k-m") <= 1, f"a model twice in {each}: {listed}"
+    assert "tiny-q4-k-m" in listed
+    page.get_by_role("textbox", name="Tin nhắn").fill("xin chào bạn")
+    page.keyboard.press("Enter")
+    expect(tries.locator(".talk .it").last).to_contain_text("Trảlờingắngọn")  # the fake sends the first message back
+    expect(tries).to_contain_text("trên PC-B, trả lời trong")
+    go(page, "tong-quan")
+    expect(page.locator("#machines article").filter(has_text="PC-B")).to_contain_text("tiny-q4-k-m")
+
+    # its machine goes off: the name of the machine is said, here and where one would chat
+    hub("b.off()")
+    tick(page)
+    expect(head).to_contain_text("PC-B mất liên lạc")
+    go(page, "model")
+    expect(row).to_contain_text("PC-B đang tắt")
+    go(page, "dung-thu")
+    expect(tries).to_contain_text("PC-B đang tắt nên model này chưa dùng được.")
+
+
+def goes_wrong():
+    """Ổ đĩa đầy khi đang tải; Chạy thử hỏng; Máy hoặc mạng ngắt giữa chừng"""
+    page = open_page(f"#key={KEY}")
+    go(page, "model")
+    going = page.locator("#installing")
+    paste(page, "org/tiny-GGUF", "Đặt tiny vào máy nào?").get_by_role("button", name=re.compile("^Cài vào")).click()
+    said = going.get_by_role("group", name="tiny-q4-k-m")
+    expect(said).to_contain_text(re.compile(r"Cài hỏng: ổ đĩa của PC-A còn thiếu [\d,]+ (GB|MB)\."))
+    expect(page.locator("#announce")).to_contain_text("tiny-q4-k-m")
+    go(page, "tong-quan")
+    expect(page.locator("#headline h1")).to_have_text("tiny-q4-k-m chưa cài được")
+    go(page, "model")
+    before = hub("rig.model()['rev']")
+    said.get_by_role("button", name="Thử lại tiny-q4-k-m").click()  # nothing has changed: the same again
+    hub(f"rig.until(lambda: rig.model()['rev'] > {before} and rig.failed('disk_full'))")
+    tick(page, 3000)
+    expect(said).to_contain_text("còn thiếu")
+
+    # room again; the network breaks half way
+    hub("(a.home / 'free').unlink()")
+    said.get_by_role("button", name="Thử lại tiny-q4-k-m").click()
+    now = going.get_by_role("article", name="tiny-q4-k-m")
+    expect(now).to_contain_text(re.compile(r"Đang tải \d+% \(0,\d MB / 0,3 MB\) trên PC-A|Mạng đang lỗi, PC-A tự thử lại"))
+    expect(now.get_by_role("progressbar")).to_have_attribute("aria-valuenow", re.compile(r"^\d+$"))
+    hub("a.off()")
+    expect(now).to_contain_text("PC-A đang tắt. Bật máy đó lại là cài tiếp.")
+    hub("half.set()")
+    hub("a.start() and None")
+    tick(page)
+    expect(page.locator("#models li").filter(has_text="tiny-q4-k-m")).to_have_count(1, timeout=15000)
+
+    # a file no llama.cpp loads
+    paste(page, "org/broken-GGUF", "Đặt broken vào máy nào?").get_by_role("button", name=re.compile("^Cài vào")).click()
+    broken = going.get_by_role("group", name="broken-q4-0")
+    expect(broken).to_contain_text("Cài hỏng: model không nạp lên được.", timeout=15000)
+    broken.get_by_text("Chi tiết").click()
+    expect(broken.locator("pre")).to_be_visible()
+    tick(page)  # polling keeps what was opened
+    expect(broken.locator("pre")).to_be_visible()
+    expect(page.locator("#models li").filter(has_text="broken")).to_have_count(0)
+    broken.get_by_role("button", name="Gỡ broken-q4-0").click()
+    page.get_by_role("dialog").get_by_role("button", name="Gỡ broken-q4-0").click()
+    expect(broken).to_have_count(0)
+    expect(page.locator("#model-title")).to_be_focused()
+
+
+def move_and_remove():
+    """Chuyển máy; Máy mới hỏng khi đang chuyển; Trang cũ trên một máy khác; Gỡ model"""
+    page = open_page(f"#key={KEY}")
+    go(page, "model")
+    row, going = page.locator("#models li").filter(has_text="tiny-q4-k-m"), page.locator("#installing")
+    dialog = page.get_by_role("dialog")
+    expect(row).to_contain_text("PC-A")
+
+    # the new machine has no room: the old one keeps the model
+    row.get_by_role("button", name="Chuyển máy: tiny-q4-k-m").click()
+    expect(dialog.locator("h2")).to_have_text("Chuyển tiny-q4-k-m từ PC-A sang PC-B?")
+    expect(dialog).to_contain_text("PC-B tải 0,3 MB.")
+    expect(dialog).to_contain_text("Trong lúc đó model vẫn chạy trên PC-A")
+    page.keyboard.press("Escape")
+    expect(row.get_by_role("button", name="Chuyển máy: tiny-q4-k-m")).to_be_focused()
+    assert hub("rig.model()['move']") is None, "closing the dialog moved the model"
+    page.keyboard.press("Enter")
+    dialog.get_by_role("button", name="Chuyển sang PC-B").click()
+    said = going.get_by_role("group", name="tiny-q4-k-m")
+    expect(said).to_contain_text("Chưa chuyển được tiny-q4-k-m sang PC-B")
+    expect(said).to_contain_text("Cài hỏng: ổ đĩa của PC-B còn thiếu")
+    expect(said).to_contain_text("Model vẫn ở PC-A.")
+    said.get_by_role("button", name="Huỷ chuyển tiny-q4-k-m").click()
+    expect(said).to_have_count(0)
+    expect(row).to_contain_text("PC-A")
+
+    # room again
+    hub("(b.home / 'free').unlink()")
+    hub("b.hold('test')")
+    row.get_by_role("button", name="Chuyển máy: tiny-q4-k-m").click()
+    dialog.get_by_role("button", name="Chuyển sang PC-B").click()
+    now = going.get_by_role("article", name="tiny-q4-k-m")
+    expect(now).to_contain_text("Đang chạy thử trên PC-B… Trong lúc đó model vẫn ở PC-A.", timeout=10000)
+    assert hub("rig.chat()"), "the old machine stopped serving"
+    hub("b.let_go('test')")
+    expect(page.locator(".toast")).to_contain_text("tiny-q4-k-m: Sẵn sàng trên PC-B.")
+    expect(row).to_contain_text("PC-B")
+
+    # moved back from elsewhere while the question is open here
+    row.get_by_role("button", name="Gỡ tiny-q4-k-m").click()
+    expect(dialog.locator("h2")).to_have_text("Gỡ tiny-q4-k-m khỏi PC-B?")
+    expect(dialog).to_contain_text("Giải phóng 0,3 MB.")
+    hub("a.hold('test')")
+    hub("rig.change(machine=a.id)")
+    dialog.get_by_role("button", name="Gỡ tiny-q4-k-m").click()
+    expect(dialog.get_by_role("alert")).to_contain_text("chưa có gì xảy ra")
+    expect(dialog.get_by_role("alert")).to_contain_text("đang chuyển sang PC-A")
+    dialog.get_by_role("button", name="Đóng").click()
+    assert hub("rig.model()['machine']['id'] == b.id"), "an old page removed the model"
+    expect(now).to_contain_text("model vẫn ở PC-B")
+    now.get_by_role("button", name="Huỷ chuyển tiny-q4-k-m").click()
+    hub("a.let_go('test')")
+    expect(going).to_be_empty()
+
+    row.get_by_role("button", name="Gỡ tiny-q4-k-m").click()
+    dialog.get_by_role("button", name="Để nguyên").click()
+    expect(row).to_have_count(1)
+    row.get_by_role("button", name="Gỡ tiny-q4-k-m").click()
+    dialog.get_by_role("button", name="Gỡ tiny-q4-k-m").dblclick()
+    expect(page.locator(".toast")).to_contain_text("Đã gỡ tiny-q4-k-m.")
+    expect(row).to_have_count(0)
+    hub("rig.gone(a, b)")
+    tick(page)
+    expect(row).to_have_count(0)
+    expect(page.locator("#model-title")).to_have_text("Dán link để cài model đầu tiên")
+    assert sum(m == "DELETE" for m, _ in sent) == 2, "removed more often than asked"
+
+
+def refusals():
+    """Link sai; Hugging Face không trả lời; Loại chưa hỗ trợ; Model đòi chạy code riêng; Model ngôn ngữ dạng gốc;
+    Chưa có token; Giấy phép được nêu trước khi cài; Thiếu ổ đĩa; Đặt tên trùng"""
+    page = open_page(f"#key={KEY}")
+    go(page, "model")
+    page.click("#look")
+    expect(page.locator("#source")).to_be_focused()
+    expect(paste(page, "https://example.com/a/b")).to_contain_text("Đây không phải link model của Hugging Face")
+    expect(paste(page, "org/nothing")).to_contain_text("Không có model công khai nào ở link này")
+    expect(paste(page, "org/limited")).to_contain_text("đang giới hạn số lần hỏi")
+    expect(paste(page, "org/down")).to_contain_text("không trả lời")
+    expect(page.locator("#look")).to_be_enabled()
+
+    install = page.locator("#place").get_by_role("button", name=re.compile("^(Cài vào|Chọn một máy)"))
+    place = paste(page, "org/painter", "painter chưa cài được")
+    expect(place).to_contain_text("Hub chưa hỗ trợ loại này")
+    expect(install).to_have_count(0)
+    expect(page.locator("#look-problem")).to_be_hidden()
+    place.get_by_role("button", name="Bỏ").click()
+    expect(page.locator("#source")).to_be_focused()
+    place = paste(page, "org/coder", "coder chưa cài được")
+    expect(place).to_contain_text("cần chạy code của tác giả. Hub không bao giờ chạy code lấy từ một link.")
+    expect(install).to_have_count(0)
+    place.get_by_role("button", name="Bỏ").click()
+    place = paste(page, "org/native", "native chưa cài được")
+    expect(place).to_contain_text("Chọn một bản GGUF của nó ở dưới.")
+    place.get_by_role("button", name="Xem org/tiny-GGUF").click()
+    expect(place.locator("h1")).to_have_text("Đặt tiny vào máy nào?")
+    expect(place.locator(".say")).to_have_count(0)  # mit: nothing to warn of
+    place.get_by_role("button", name="Bỏ").click()
+
+    # licenses
+    place = paste(page, "org/nc-GGUF", "Đặt nc vào máy nào?")
+    expect(place.locator(".say")).to_contain_text("thương mại")
+    place.get_by_role("button", name="Bỏ").click()
+    place = paste(page, "org/unsaid-GGUF", "Đặt unsaid vào máy nào?")
+    expect(place).to_contain_text("không ghi giấy phép")
+    expect(place.locator(".say")).to_have_count(1)
+    place.get_by_role("button", name="Bỏ").click()
+
+    # one that must be asked for: the token goes in here, once, and is never shown again
+    place = paste(page, "org/gated-GGUF", "Đặt gated vào máy nào?")
+    expect(install).to_be_disabled()
+    expect(place).to_contain_text("Model này phải xin quyền")
+    place.get_by_label("Token Hugging Face").fill("not a token")
+    place.get_by_role("button", name="Lưu và xem lại").click()
+    expect(place.get_by_role("alert")).to_contain_text("Token không đúng dạng")
+    place.get_by_label("Token Hugging Face").fill("hf_test_token")
+    tick(page)  # polling does not eat what was typed
+    expect(place.get_by_label("Token Hugging Face")).to_have_value("hf_test_token")
+    page.keyboard.press("Enter")
+    expect(install).to_be_enabled()
+    expect(place).not_to_contain_text("phải xin quyền")
+    text = "document.documentElement.outerHTML + [...document.querySelectorAll('input')].map((n) => n.value)"
+    assert "hf_test_token" not in page.evaluate(text), "the token is still in the page"
+    place.get_by_role("button", name="Bỏ").click()
+    page.get_by_role("button", name="Xoá token").click()
+    expect(page.get_by_role("button", name="Xoá token")).to_have_count(0)
+
+    # a name that is taken: another one is proposed
+    place = paste(page, "org/tiny-GGUF", "Đặt tiny vào máy nào?")
+    install.click()
+    expect(place.get_by_role("alert")).to_contain_text("Đã có model mang tên này")
+    expect(place.get_by_label("Tên để gọi model")).to_have_value("tiny-q4-k-m-2")
+    place.get_by_label("Tên để gọi model").fill("Sai Tên")
+    install.click()
+    expect(place.get_by_role("alert")).to_contain_text("Tên chỉ gồm chữ thường")
+    expect(place.get_by_label("Tên để gọi model")).to_have_value("Sai Tên")
+    place.get_by_label("Tên để gọi model").fill("mot-ten-khac")
+    install.click()
+    expect(page.locator("#models li").filter(has_text="mot-ten-khac")).to_have_count(1, timeout=15000)
+
+    # no machine takes it: each says why
+    hub("settle('no-installs')")
+    place = paste(page, "org/nc-GGUF", "Đặt nc vào máy nào?")
+    expect(place).to_contain_text("Máy này đang tắt nhận cài model.")
+    expect(place).to_contain_text("Không máy nào đủ chỗ cho bản này.")
+    expect(install).to_be_disabled()
+
+
+def choosing():
+    """Thiếu VRAM; Thiếu ổ đĩa; Máy đang bận; Máy dùng worker cũ; and every new state readable and reachable by keyboard.
+    The hub's answers are written out here: no test machine has these cards."""
+    a, b, c, d = "a" * 28 + "0001", "b" * 28 + "0002", "c" * 28 + "0003", "d" * 32
+    ok = {"eligible": True, "reason": None, "cpu": False}
+
+    def row(mid, name, need, have, **more):
+        return {"id": mid, "name": name, "need_mb": need, "have_mb": have, **ok, **more}
+
+    def option(quant, gb, need, mac, **more):
+        rows = [row(a, "PC", need, 16384, eligible=need < 16384, reason=None if need < 16384 else "vram"),
+                row(b, "PC", need, 12288, eligible=need < 12288, reason=None if need < 12288 else "vram"),
+                row(c, "Mac", need, 24576, eligible=False, reason="offline"),
+                row(d, "Cu", 20480, 3072, eligible=False, reason="disk")]
+        return {"file": f"m-{quant}.gguf", "quant": quant, "download_bytes": int(gb * 1e9), "vram_mb": need,
+                "selected": quant == "Q8_0", "suggested_machine": mac, "why": "least_assigned", "machines": rows}
+    found = {"repo": "org/m-GGUF", "commit": "a" * 40, "author": "org", "runner": "llama", "kind": "chat",
+             "unsupported": None, "gated": False, "access": True, "suggested_name": "m-q8-0", "context": 8192,
+             "license": {"id": "cc-by-nc-4.0", "warning": "non_commercial", "url": "https://example.com/org/m-GGUF"},
+             "options": [option("Q4_K_M", 9, 9728, b), option("Q8_0", 13, 13312, a), option("F16", 24, 25600, None)],
+             "gguf_repos": []}
+    model = {"rev": 1, "repo": "org/m", "commit": "a" * 40, "kind": "chat", "runner": "llama", "license": "mit",
+             "context": 8192, "vram_mb": 6144, "bytes_done": 21 * 10**8, "bytes_total": 5 * 10**9, "error": None, "move": None}
+    on_a, on_b = {"id": a, "name": "PC", "online": True}, {"id": b, "name": "PC", "online": True}
+    full = {"code": "disk_full", "message": "3072 MB more free disk space is needed"}
+    listed = {"hf_token": True, "recipes": [
+        {"name": "moss", "title": "Moss", "license": "mit", "commercial": True, "vram_mb": 6000, "download_bytes": 4 * 10**9, "installed": False}],
+        "models": [{**model, "name": "one", "install_id": "1", "machine": on_a, "state": "downloading"},
+                   {**model, "name": "three", "install_id": "3", "machine": on_a, "state": "testing"},
+                   {**model, "name": "two", "install_id": "2", "machine": on_b, "state": "failed", "error": full},
+                   {**model, "name": "qwen", "install_id": "4", "machine": on_a, "state": "ready"}]}
+    page = open_page(f"#key={KEY}")
+    page.route("**/v1/admin/models", lambda r: r.fulfill(json=listed))
+    page.route("**/v1/admin/models/inspect", lambda r: r.fulfill(json=found))
+    page.emulate_media(reduced_motion="reduce")
+    page.keyboard.press("Tab")
+    go(page, "model")
+    tick(page)
+    going, place = page.locator("#installing"), page.locator("#place")
+    expect(going).to_contain_text("Đang tải 42% (2,1 GB / 5,0 GB) trên PC (0001)")
+    expect(going).to_contain_text("Cài hỏng: ổ đĩa của PC (0002) còn thiếu 3,0 GB.")
+    expect(page.locator("#recipes")).to_contain_text("Có sẵn công thức")
+    expect(page.locator("#models li").filter(has_text="qwen")).to_have_count(1)
+    for theme in ("light", "dark"):
+        for width in (1180, 728, 390):
+            page.emulate_media(color_scheme=theme, reduced_motion="reduce")
+            page.set_viewport_size({"width": width, "height": 900})
+            usable(page, f"the list at {width}, {theme}")
+            for name in ("Chuyển máy: qwen", "Gỡ qwen"):
+                page.get_by_role("button", name=name, exact=True).click()
+                usable(page, f"{name} at {width}, {theme}")
+                page.keyboard.press("Escape")
+    page.set_viewport_size({"width": 390, "height": 900})
+
+    # from the link to the button with the keyboard only
+    page.evaluate("document.querySelector('#model-title').focus()")
+    page.keyboard.press("Tab")
+    expect(page.locator("#source")).to_be_focused()
+    page.keyboard.type("org/m-GGUF")
+    page.keyboard.press("Enter")
+    expect(place.locator("h1")).to_be_focused()
+    expect(place).to_contain_text("Vừa, nhưng phải thay phiên với model đang có")
+    expect(place).to_contain_text("Thiếu 1,0 GB: cần 13,0 GB, có 12,0 GB.")
+    expect(place).to_contain_text("Ổ đĩa còn thiếu 17,0 GB: cần 20,0 GB, còn trống 3,0 GB.")
+    expect(place).to_contain_text("Hub chọn PC (0001) vì")
+    for theme in ("light", "dark"):
+        for width in (1180, 728, 390):
+            page.emulate_media(color_scheme=theme, reduced_motion="reduce")
+            page.set_viewport_size({"width": width, "height": 900})
+            usable(page, f"the machines at {width}, {theme}")
+    page.evaluate("document.querySelector('#place h1').focus()")
+    page.keyboard.press("Tab")
+    page.keyboard.press("Tab")
+    page.keyboard.press("Enter")  # the first version
+    expect(place.get_by_role("button", name="Q4_K_M")).to_be_focused()
+    expect(place.get_by_role("button", name="Cài vào PC (0001), tải 9,0 GB")).to_be_visible()
+    expect(place).to_contain_text("Vừa, chạy cùng lúc với model đang có")  # on the other one
+    page.keyboard.press("Tab")
+    page.keyboard.press("Tab")
+    page.keyboard.press("Tab")
+    expect(place.get_by_role("radio", name="PC (0001)")).to_be_focused()
+    page.keyboard.press("ArrowDown")
+    expect(place.get_by_role("radio", name="PC (0002)")).to_be_checked()
+    expect(place.get_by_role("radio", name="PC (0002)")).to_be_focused()
+    page.keyboard.press("Tab")
+    page.keyboard.press("Enter")  # its answer is the list here: only that it was asked for counts
+    page.wait_for_timeout(200)
+    assert ("POST", "v1/admin/models") in sent
+    page.unroute("**/v1/admin/models")
+
+    # no version for any machine
+    page.route("**/v1/admin/models", lambda r: r.fulfill(json=listed))
+    page.reload()
+    found["options"] = [option("F16", 24, 25600, None)]
+    paste(page, "org/m-GGUF", "Đặt m vào máy nào?")
+    expect(place).to_contain_text("Không máy nào đủ chỗ cho bản này.")
+    expect(place.get_by_role("button", name="Chọn một máy để cài")).to_be_disabled()
+    usable(page, "no machine")
+
+    # the list cannot be read: the last one stays, and its time is said
+    place.get_by_role("button", name="Bỏ").click()
+    expect(going).to_contain_text("Đang tải 42%")
+    page.unroute("**/v1/admin/models")
+    page.route("**/v1/admin/models", lambda r: r.fulfill(status=503, json={"error": {"reason": "hub_unreachable"}}))
+    tick(page)
+    expect(page.locator("#model-note")).to_contain_text(re.compile(r"Không đọc được danh sách\. Đang hiện số lúc \d\d:\d\d\."))
+    expect(going).to_contain_text("Đang tải 42%")
 
 
 with sync_playwright() as pw:

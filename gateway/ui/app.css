@@ -79,6 +79,10 @@ footer a { display: inline-flex; align-items: center; min-height: 44px; }
 .other { background-color: var(--other); color: var(--ink); }
 .run { background-image: linear-gradient(100deg, #fff0 35%, #ffffff3d 50%, #fff0 65%); background-size: 250% 100%; animation: run 2.2s linear infinite; }
 @keyframes run { from { background-position: 160% 0; } to { background-position: -90% 0; } }
+.dim .bl:not(.new) { opacity: .28; }
+.dim .bl:not(.new) > * { visibility: hidden; } /* half a name behind the new one */
+.new { position: absolute; top: 5px; bottom: 5px; left: calc(var(--x) / var(--s) * 100% + 5px); width: clamp(72px, calc(var(--n) / var(--s) * 100% - 8px), calc(100% - 5px)); background: var(--pick); color: #1b1600; box-shadow: 0 5px 16px #0003; }
+.over { background: #c62820 repeating-linear-gradient(-45deg, #d52c21 0 9px, #b8231a 9px 18px); color: #fff; }
 .off .case { opacity: .45; filter: grayscale(1); }
 .under { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 2px 18px; color: var(--soft); font-size: 14px; }
 
@@ -120,6 +124,34 @@ footer a { display: inline-flex; align-items: center; min-height: 44px; }
 .fold .list { padding-left: 26px; }
 .fold .list li:last-child { border-bottom: 0; }
 
+/* installing */
+.after { margin-top: 26px; }
+#look-state, #look-problem { margin-top: 12px; }
+#look-state:empty, #look-problem:empty, #place p[role="alert"]:empty, #model-note:empty { display: none; }
+#place p[role="alert"] { margin-top: 18px; }
+#place .seg small { color: var(--soft); }
+.places { gap: 8px; }
+.place { position: relative; padding: 16px 18px; margin: 0 -18px; border-radius: 20px; }
+.place label { display: flex; flex-wrap: wrap; gap: 2px 12px; align-items: baseline; }
+.place label b { font-size: 18px; }
+.place label::after { content: ""; position: absolute; inset: 0; border-radius: inherit; } /* the whole place is the button */
+.place:has(:enabled) label::after { cursor: pointer; }
+.place:has(:enabled):hover, .place:has(:checked) { background: var(--side); }
+.place:has(:checked) { box-shadow: inset 0 0 0 2px var(--ink); }
+.place:has(:focus-visible) { outline: 3px solid var(--ring); outline-offset: 2px; }
+.place .rail { margin-top: 8px; }
+.token .row { margin-top: 0; }
+.token .field { flex: 1 1 220px; width: auto; background: var(--bg); }
+.token .label { display: block; margin: 12px 0 6px; }
+.say summary { min-height: 44px; display: flex; align-items: center; color: var(--soft); text-decoration: underline; text-underline-offset: 3px; }
+.say pre { white-space: pre-wrap; background: var(--bg); border-radius: 12px; padding: 12px 14px; margin: 0; font-size: 13px; max-height: 160px; overflow: auto; }
+.going + .going { margin-top: 26px; }
+.percent { font-size: 26px; letter-spacing: -.02em; }
+.bar { height: 10px; border-radius: 5px; background-color: var(--slot); overflow: hidden; margin: 10px 0 8px; }
+.bar i { display: block; height: 100%; background: var(--ink); border-radius: 5px; }
+.bar.run i { opacity: .25; }
+.choices { margin-top: 12px; }
+
 /* login, dialogs */
 .solo { max-width: 620px; margin: 0 auto; padding: 60px 20px 80px; }
 .solo .brand { padding: 0; margin-bottom: 44px; }
@@ -148,7 +180,7 @@ dialog .code { margin: 18px 0 0; }
 @media (max-width: 940px) {
   .app { grid-template-columns: 184px minmax(0, 1fr); background: linear-gradient(90deg, var(--side) 184px, #0000 184px); }
   .cols { grid-template-columns: minmax(0, 1fr); }
-  .case { width: 100%; } /* every rail as long as the page is wide */
+  .rail { --s: var(--t); } /* every rail as long as the page is wide */
 }
 @media (max-width: 680px) {
   .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; background: none; }
@@ -163,9 +195,15 @@ dialog .code { margin: 18px 0 0; }
   #models li:has(> .tag) { display: grid; grid-template-columns: auto 1fr auto; gap: 0 14px; } /* the state goes under the name */
   #models li > .tag, #models li > .btn { grid-row: 1 / 3; }
   #models li > .btn { grid-column: 3; }
+  #models li > .row { grid-column: 2 / 4; margin-top: 8px; }
   #models li > .tag ~ small { grid-area: 2 / 2; }
   .bl > span { padding: 0 8px; font-size: 13px; }
   .bl small { font-size: 12px; }
+  .place { margin: 0 -10px; padding: 14px 10px; }
+  .place .free { margin-left: 0; width: 100%; }
+  #paste { flex-wrap: wrap; }
+  #paste input { flex: 1 1 100%; }
+  #paste .btn { flex: 1; }
   .paste.ask { flex-wrap: wrap; }
   .paste.ask textarea { flex: 1 1 100%; }
   .paste.ask .btn { flex: 1; }

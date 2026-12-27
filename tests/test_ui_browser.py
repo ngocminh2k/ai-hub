@@ -9,6 +9,7 @@ import pytest
 
 from fakes import FakeNC, call, free_port
 from test_router import env, ok  # noqa: F401 (env is a fixture)
+import models_admin
 import router
 from hub import core, pairing
 
@@ -37,7 +38,7 @@ def browser():
 def drive(scenario, env, **names):  # noqa: F811
     """Run a scenario of drive.py; it may use `names` in its "?" lines."""
     python, shell = browser()
-    names = {"nine": env.nine, "muse": env.muse, "nc": env.nc, "ok": ok, "row": FakeNC.row, **names}
+    names = {**{k: getattr(env, k, None) for k in ("nine", "muse", "nc")}, "ok": ok, "row": FakeNC.row, **names}
     p = subprocess.Popen([python, str(DRIVE), scenario, f"http://127.0.0.1:{env.port}/", shell, router.KEY],
                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                          encoding="utf-8", env={**os.environ, "PYTHONIOENCODING": "utf-8"})
@@ -58,10 +59,15 @@ def drive(scenario, env, **names):  # noqa: F811
     assert said[-1:] == ["done\n"], "".join(said)[-4000:]
 
 
+async def nothing_installed(*a):
+    return 200, {"hf_token": False, "models": [], "recipes": []}
+
+
 @pytest.fixture
 def fleet(env, monkeypatch):  # noqa: F811
     """Three machines, as the registry of a new hub lists them; what a change asked of them is in `changes`."""
     monkeypatch.setattr(router, "_muse_cache", None)
+    monkeypatch.setattr(models_admin, "handle", nothing_installed)
 
     def machine(mid, name, gpu, total, free, **more):
         return {"id": mid, "name": name, "os": "windows", "online": True, "age": 1, "version": "1.0.0",
@@ -113,6 +119,7 @@ def test_a_hub_that_was_just_installed(env, monkeypatch):  # noqa: F811
     monkeypatch.setattr(router, "NINE_TTL", 0)
     monkeypatch.setattr(router, "NINE_ERROR_TTL", 0)
     env.nc.rows.clear()
+    monkeypatch.setattr(models_admin, "handle", nothing_installed)
     drive("fresh_hub", env)
 
 
@@ -186,3 +193,8 @@ def test_with_the_keyboard_only_and_readable(env, fleet):  # noqa: F811
     ok(env.nine, "POST", "/v1/chat/completions", headers={"Content-Type": "text/event-stream"},
        chunks=[b"data: " + answer + b"\n\n"])
     drive("keyboard", env)
+
+
+def test_choosing_a_machine_for_a_model(env, fleet):  # noqa: F811
+    """Thiếu VRAM; Thiếu ổ đĩa; Máy đang bận, and all of it with the keyboard and on a phone"""
+    drive("choosing", env)

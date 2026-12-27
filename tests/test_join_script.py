@@ -34,7 +34,7 @@ def package(tmp_path_factory):
     """A git checkout with this worktree's code. No d3 adapter: with a D3 server running on this PC it would count as
     installed. `hub check` waits shorter here, so that the tests are not 15 s and 40 s slower each."""
     root = tmp_path_factory.mktemp("package")
-    files = ["run-worker.ps1", "run-loop.ps1", "pair.ps1", "requirements.txt", "join.ps1",
+    files = ["run-worker.ps1", "run-loop.ps1", "pair.ps1", "requirements.txt", "tools.json", "join.ps1",
              "adapters/__init__.py", "adapters/_template.py", *(f"hub/{p.name}" for p in WORKTREE.glob("hub/*.py"))]
     for name in files:
         (root / name).parent.mkdir(exist_ok=True)

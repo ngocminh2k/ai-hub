@@ -89,6 +89,8 @@ export const clock = (date) => date.toLocaleTimeString("vi-VN", { hour: "2-digit
 export const since = (s) => (s < 60 ? `${Math.round(s)} giây` : s < 3600 ? `${Math.floor(s / 60)} phút` : s < 86400 ? `${Math.floor(s / 3600)} giờ` : `${Math.floor(s / 86400)} ngày`);
 export const about = (s) => (s < 60 ? `${Math.max(1, Math.round(s))} giây` : s < 3600 ? `${Math.round(s / 60)} phút` : `${Math.round(s / 3600)} giờ`);
 export const gb = (mb) => `${(mb / 1024).toFixed(1).replace(".", ",")} GB`;
+/** Of a file or a download: in powers of ten, as Hugging Face writes it. */
+export const size = (bytes) => (bytes < 1e8 ? `${(bytes / 1e6).toFixed(1).replace(".", ",")} MB` : `${(bytes / 1e9).toFixed(1).replace(".", ",")} GB`);
 
 /** Which colour a model has: only models and states have one. */
 export const tone = (kind) => ({ image: "picture", video: "picture", local: "music", stt: "music", tts: "music" })[kind] || "chat";
@@ -154,6 +156,29 @@ export function rail({ gpu, models }) {
     other: total && used !== null ? Math.max(0, used - sum) / total : 0,
     beside: loaded.filter((m) => !fits(m)),
   };
+}
+
+export const NARROW = 0.12; // a block with less of the memory than this has no room for its name: it is written under the rail
+
+/** The rail of a machine, or null when its memory is not known. The box around it says in --s how much memory is as
+ *  long as the page is wide. more: what else to lay on the rail. */
+export function drawRail(m, { off = false, dim = false } = {}, more = null) {
+  const { blocks, other } = rail(m);
+  const total = m.gpu?.total_mb;
+  return total ? el("div", { class: `rail ${dim ? "dim" : ""}`, vars: { "--t": total } }, el("ul", { class: "case", "aria-label": `Bộ nhớ ${gb(total)}` },
+    blocks.map((b) => el("li", {
+      class: `bl ${tone(b.kind)} ${b.state === "busy" && !off ? "run" : ""}`, vars: { "--share": b.share }, title: `${b.name}, ${gb(b.vram_mb)}`,
+    }, el("span", null, el("span", null, b.name), el("small", null, gb(b.vram_mb))))),
+    other > 0.005 && el("li", { class: "bl other", vars: { "--share": other }, title: `Phần khác đang dùng, ${gb(other * total)}` },
+      el("span", null, el("span", null, "Khác"), el("small", null, gb(other * total))))), more) : null;
+}
+
+/** Error answer of the hub -> its reason, details and what to tell the reader. words: {reason: text or (details) => text} */
+export async function reasonOf(res, words) {
+  const error = (await res.json().catch(() => null))?.error;
+  const word = Object.hasOwn(words, error?.reason) ? words[error.reason] : "";
+  return { reason: error?.reason, details: error?.details || {},
+    text: (typeof word === "function" ? word(error.details || {}) : word) || error?.message || `Hub báo lỗi ${res.status}.` };
 }
 
 /** `#key=...` of a login link -> the key, or null. */

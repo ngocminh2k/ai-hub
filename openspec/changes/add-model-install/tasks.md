@@ -38,8 +38,8 @@ Task nào thêm đường dẫn API thì sửa luôn `docs/API.md`, `docs/openap
 
 ## 5. Trang
 
-- [ ] 5.1 Phần "Cài model" ở mục Model theo mục 15: ô dán link, danh sách bản nén, bảng từng máy, tiến độ, thử lại, chuyển máy, gỡ, danh sách công thức; kiểm chứng: test trình duyệt đi hết đường dán link tới sẵn sàng, dùng được bằng bàn phím và trong cửa sổ hẹp; mọi câu trong bảng trạng thái hiện đúng
-- [ ] 5.2 "Dùng thử" chat được với model của hub; kiểm chứng: test trình duyệt xanh, danh sách không có dòng trùng
+- [x] 5.1 Phần "Cài model" ở mục Model theo mục 15: ô dán link, danh sách bản nén, bảng từng máy, tiến độ, thử lại, chuyển máy, gỡ, danh sách công thức; kiểm chứng: test trình duyệt đi hết đường dán link tới sẵn sàng, dùng được bằng bàn phím và trong cửa sổ hẹp; mọi câu trong bảng trạng thái hiện đúng
+- [x] 5.2 "Dùng thử" chat được với model của hub; kiểm chứng: test trình duyệt xanh, danh sách không có dòng trùng
 
 ## 6. Kiểm và phát hành 1
 

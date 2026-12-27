@@ -1,8 +1,7 @@
 // "Tổng quan" and the two dialogs that belong to it: inviting a machine and changing one.
-import { $, about, button, clock, copyButton, el, gb, icon, loginLink, paint, rail, since, svg, tone, via } from "./lib.js";
+import { $, about, button, clock, copyButton, drawRail, el, gb, icon, loginLink, NARROW, paint, rail, reasonOf, since, svg, tone, via } from "./lib.js";
 import { qr } from "./qr.js";
 
-const NARROW = 0.12; // a block with less of the memory than this has no room for its name: it is written under the rail
 const MACHINE_ERRORS = {
   no_such_machine: "Hub không còn máy này.",
   machine_offline: "Máy không trả lời nên chưa chắc đã đổi được. Bật máy đó rồi thử lại.",
@@ -23,11 +22,6 @@ const INVITE_ENDS = {
   cancelled: ["Đã huỷ mã", "Không máy nào vào được bằng mã cũ nữa."],
 };
 const LOOPBACK = /^(localhost|127\..*|\[?::1\]?)$/;
-
-export async function reasonOf(res, words) {
-  const error = (await res.json().catch(() => null))?.error;
-  return { reason: error?.reason, text: words[error?.reason] || error?.message || `Hub báo lỗi ${res.status}.` };
-}
 
 export function mountOverview(ctx) {
   const { state } = ctx;
@@ -58,12 +52,7 @@ export function mountOverview(ctx) {
       el("header", null, el("h2", null, m.label), what && el("small", { class: "soft" }, what),
         free && el("small", { class: `free ${off && !stale ? "bad" : "soft"}` }, free),
         m.id && !m.old && el("button", { type: "button", class: "edit", dataset: { f: `edit ${m.id}` }, "aria-label": `Sửa máy ${m.label}`, title: "Sửa máy", onclick: () => edit(m) }, icon("edit"))),
-      total && el("div", { class: "rail" }, el("ul", { class: "case", vars: { "--t": total }, "aria-label": `Bộ nhớ ${gb(total)}` },
-        blocks.map((b) => el("li", {
-          class: `bl ${tone(b.kind)} ${b.state === "busy" && !off ? "run" : ""}`, vars: { "--share": b.share }, title: `${b.name}, ${gb(b.vram_mb)}`,
-        }, el("span", null, el("span", null, b.name), el("small", null, gb(b.vram_mb))))),
-        other > 0.005 && el("li", { class: "bl other", vars: { "--share": other }, title: `Phần khác đang dùng, ${gb(other * total)}` },
-          el("span", null, el("span", null, "Khác"), el("small", null, gb(other * total)))))),
+      drawRail(m, { off }),
       notes.some(([, list]) => list) && el("div", { class: "under" }, notes.filter(([, list]) => list).map(([word, list]) => el("span", null, `${word}: ${list}`))));
   }
 
@@ -73,7 +62,7 @@ export function mountOverview(ctx) {
     const stale = Boolean(state.problem);
     box.style.setProperty("--s", (Math.max(...list.map((m) => m.gpu?.total_mb || 0), 0) || 24) * 1.04);
     if (!list.length && !state.healthAt && !state.problem)
-      return paint(box, "wait", () => [16, 24].map((t) => el("div", { class: "rail", "aria-hidden": "true" }, el("div", { class: "case run", vars: { "--t": t } }))));
+      return paint(box, "wait", () => [16, 24].map((t) => el("div", { class: "rail", "aria-hidden": "true", vars: { "--t": t } }, el("div", { class: "case run" }))));
     paint(box, [list.map((m) => ({ ...m, age: m.online || stale ? 0 : since(m.age) })), stale && clock(state.healthAt || new Date()), state.hub?.host_id],
       () => list.map((m) => machine(m, stale)));
   }
@@ -81,11 +70,11 @@ export function mountOverview(ctx) {
   // ---- the state in one sentence ----
 
   function headline() {
-    const { title, lead, more, invite } = ctx.condition();
-    paint($("headline"), [title, lead, more, invite], () => [
+    const { title, lead, more, go } = ctx.condition();
+    paint($("headline"), [title, lead, more, go], () => [
       el("h1", { tabIndex: -1 }, title),
       lead && el("p", { class: "lead" }, lead),
-      invite && el("p", { class: "row", vars: { "margin-top": "24px" } }, button([icon("plus"), "Mời máy"], openInvite, { class: "go", dataset: { f: "first" } })),
+      go && el("p", { class: "row", vars: { "margin-top": "24px" } }, button(go, ctx.toInstall, { class: "go", dataset: { f: "first" } })),
       more.map((m) => el("div", { class: `say ${m.bad ? "b" : ""}` }, icon("warn"),
         el("div", { class: "grow" }, el("h2", { class: "say-title" }, m.title), el("p", { class: "soft" }, [m.why, m.todo].filter(Boolean).join(" "))))),
     ]);
@@ -194,29 +183,7 @@ export function mountOverview(ctx) {
 
   // ---- dialogs ----
 
-  const dialog = $("dialog");
-  let stop = () => {}; // what the open dialog left running
-  let opener = "";
-
-  function fill(title, ...content) {
-    dialog.replaceChildren(el("h2", { id: "dialog-title", tabIndex: -1 }, title), ...content.flat(Infinity).filter(Boolean));
-    dialog.querySelector("h2").focus();
-  }
-  function open() {
-    stop();
-    stop = () => {};
-    if (dialog.open) return;
-    opener = document.activeElement?.dataset.f || "";
-    dialog.showModal();
-  }
-  dialog.addEventListener("close", () => {
-    stop();
-    stop = () => {};
-    dialog.replaceChildren();
-    // polling may have rebuilt the button that opened the dialog
-    if (opener && document.activeElement === document.body) document.querySelector(`[data-f="${CSS.escape(opener)}"]`)?.focus();
-  });
-  const close = (word = "Đóng") => button(word, () => dialog.close());
+  const { node: dialog, open, fill, closer: close } = ctx.dialog;
 
   function edit(m) {
     const usable = m.online && !m.duplicate_id && !state.problem;
@@ -261,11 +228,12 @@ export function mountOverview(ctx) {
   }
 
   async function openInvite() {
-    open();
-    const known = new Set((state.machines || []).map((m) => m.id));
+    const ids = () => new Set((state.machines || []).map((m) => m.id));
+    const known = state.machines ? ids() : ctx.poll().then(ids); // opened by a link, before the first look
     let over = false;
     let timer;
-    stop = () => { over = true; clearInterval(timer); };
+    const stop = () => { over = true; clearInterval(timer); };
+    open(stop);
     const again = (word) => button(word, openInvite, { class: "go" });
     const failed = (text) => { stop(); fill("Chưa mời được máy", el("p", { role: "alert" }, text), el("div", { class: "row" }, again("Thử lại"), close())); dialog.querySelector(".go").focus(); };
     fill("Mời thêm máy", el("p", { role: "status" }, "Đang tạo mã…"), el("div", { class: "code run", "aria-hidden": "true" }, "\u00a0"), el("div", { class: "row" }, close()));
@@ -318,8 +286,11 @@ export function mountOverview(ctx) {
       if (now.status === "paired") {
         const joined = el("p", { role: "status" }, `Máy ở địa chỉ ${now.peer || "chưa rõ"} vừa vào hub. Nó hiện ở Tổng quan sau ít giây.`);
         ended("Đã thêm máy", joined, el("div", { class: "row" }, close("Xong"), again("Mời máy nữa")));
+        const before = await known;
+        const news = () => (state.machines || []).filter((m) => !before.has(m.id)).map((m) => m.name);
         await ctx.poll();
-        const fresh = (state.machines || []).filter((m) => !known.has(m.id)).map((m) => m.name);
+        if (!news().length) await ctx.poll(); // the first one may have begun before the machine came
+        const fresh = news();
         if (fresh.length) joined.textContent = `${fresh.join(", ")} đã vào hub.`;
         return;
       }
@@ -340,6 +311,6 @@ export function mountOverview(ctx) {
       use();
     },
     openInvite,
-    stop() { shownKey = false; picked = ""; if (dialog.open) dialog.close(); },
+    stop() { shownKey = false; picked = ""; ctx.dialog.shut(); },
   };
 }
