@@ -1,6 +1,7 @@
 """Another machine becomes the host. Several machines in one process, each with its own folder and its own 127.0.0.x
 address; real nats-servers on one free port. What the machines see of each other (discover) is faked."""
 import asyncio, contextvars, json, shutil, socket, subprocess, time, traceback
+from pathlib import Path
 
 import pytest
 
@@ -183,6 +184,20 @@ def play(net, scene, members=1):
 
 def epoch(m):
     return m.json("host.json")["epoch"]
+
+
+def test_a_file_that_is_being_replaced_is_waited_for(monkeypatch, isolated_hub):
+    """Windows refuses to read models.json for the moment in which the router replaces it. A host asked to hand over
+    just then refused."""
+    core.save("models.json", {"orders": {}})
+    real, refusals = Path.read_text, [PermissionError(13, "Permission denied")] * 3
+
+    def read_text(path, *a, **kw):
+        if refusals:
+            raise refusals.pop()
+        return real(path, *a, **kw)
+    monkeypatch.setattr(Path, "read_text", read_text)
+    assert handover._json("models.json") == {"orders": {}} and not refusals
 
 
 # ---- Máy đã ghép giữ bản sao cấu hình ----

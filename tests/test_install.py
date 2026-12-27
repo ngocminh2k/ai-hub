@@ -559,12 +559,12 @@ def test_a_removed_model_does_not_come_back_when_the_bucket_is_lost(hub):
     hub.gone(a)
 
 
-def test_a_new_host_with_an_old_copy_of_the_orders_learns_from_the_machines(hub, isolated_hub):
+def test_a_new_host_with_an_old_copy_of_the_orders_learns_from_the_machines(hub, monkeypatch):
     a = hub.machine()
     hub.publish("org/second-GGUF", files={"second-Q4_0.gguf": b"y" * 1000})
     hub.install()
     hub.ready()
-    old = (isolated_hub / "models.json").read_text()
+    old = core.read("models.json")  # it waits while the router replaces the file
     second = hub.install("org/second-GGUF")  # after the backup
     hub.ready("second-q4-0")
     hub.remove()                             # that too
@@ -572,8 +572,11 @@ def test_a_new_host_with_an_old_copy_of_the_orders_learns_from_the_machines(hub,
     hub.until(lambda: len(a.folders()) == 1)
     hub.router_dies()
     hub.lose_bucket()
-    (isolated_hub / "models.json").write_text(old)
+    core.save("models.json", old)
+    heard, deaf = models_admin.Book._heard, [True]  # the machines correct the old copy only after it was seen
+    monkeypatch.setattr(models_admin.Book, "_heard", lambda book, *news: not deaf and heard(book, *news))
     assert hub.model() is not None  # what the old copy says
+    deaf.clear()
     hub.until(lambda: not hub.model())
     hub.until(lambda: hub.model("second-q4-0")["install_id"] == second["install_id"])
     time.sleep(1)
@@ -584,11 +587,11 @@ def test_an_older_host_does_not_replace_a_newer_order_in_the_bucket(hub, isolate
     hub.machine()
     hub.install()
     hub.ready()
-    old = (isolated_hub / "models.json").read_text()
+    old = core.read("models.json")  # it waits while the router replaces the file
     hub.remove()
     hub.gone()
     hub.router_dies()
-    (isolated_hub / "models.json").write_text(old)
+    core.save("models.json", old)
     assert hub.model() is None and json.loads((isolated_hub / "models.json").read_text())["orders"][NAME]["deleted"]
 
 

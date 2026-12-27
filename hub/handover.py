@@ -61,7 +61,7 @@ def about():
 
 def _text(name):
     path = core.hub_dir() / name
-    return path.read_text(encoding="utf-8-sig") if path.is_file() else None
+    return identity._patient(lambda: path.read_text(encoding="utf-8-sig")) if path.is_file() else None
 
 
 def _json(name):
