@@ -198,10 +198,10 @@ def test_error_names_the_file_but_not_its_folder(monkeypatch, error, kept):
 
 
 def test_a_huge_error_does_not_stall_the_worker():
-    started = time.monotonic()
+    started = time.thread_time()  # not the clock: other tests run beside it
     for text in ("x" * 1_000_000, "a\\ " * 300_000, "C:/" * 300_000, "\\" * 1_000_000):
         FOLDER.sub("", text)
-    assert time.monotonic() - started < 5
+    assert time.thread_time() - started < 5
 
 
 def test_error_text_without_a_path_is_unchanged(monkeypatch):
