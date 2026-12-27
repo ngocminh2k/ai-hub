@@ -9,7 +9,7 @@ Kế hoạch nằm ở `KE-HOACH.md`, spec và danh sách việc ở `openspec/c
 | `main` | Bản cũ, chưa đổi |
 | `feat/desktop-app` (trên GitHub) | Bản mới nhất: thêm trang mới, cài model, chat, ứng dụng, bộ cài, Google Flow |
 | `wip/dung-27-12` (chỉ có trên máy phát triển) | Nơi đang làm, đẩy lên `feat/desktop-app` |
-| `live` (chỉ có trên máy phát triển) | Bản hub đang chạy thật: từ 28/12/2026 là `84b6e1d`; bản trước có thẻ `live-truoc-20261228` |
+| `live` (chỉ có trên máy phát triển) | Bản hub đang chạy thật: từ 28/12/2026 là `42e0709`; các bản trước có thẻ `live-truoc-20261228b` (`84b6e1d`) và `live-truoc-20261228` |
 
 ## Đã xong
 
@@ -20,22 +20,26 @@ Kế hoạch nằm ở `KE-HOACH.md`, spec và danh sách việc ở `openspec/c
 - Rà bảo mật ứng dụng (Đ1 5.2): bảy lỗi đã sửa, một ghi thành giới hạn đã biết trong `design.md`. Bộ cài đã dựng lại sau khi sửa.
 - Lỗi chat bị treo khi chuyển model đi rồi về ngay: đã sửa, 40 trên 40 lần chạy lại đều qua.
 - `setup.bat`, `setup.command`, `release.json` (Đ1 4.3): xong trên Windows, chưa chạy trên Mac.
+- Google Flow chạy ngay trong hub (Đ3 2.2, 3.1), đã rà bảo mật và sửa tám lỗi. Trên hub thật: đã bật, một ảnh thật ra sau 32 giây.
+- Hub thật: cài một model nhỏ và chat trên GPU đều chạy.
+- README viết lại phần đầu cho người mới (Đ1 4.2), còn thiếu ảnh chụp và một người ngoài làm thử.
 
 ## Đang dở
 
-Không có gì dở. Các bước 1 và 2 dưới đây chờ chủ dự án đồng ý.
+- GitHub Actions trên Mac: lần chạy đủ gần nhất (`84b6e1d`) còn nhiều test Python hỏng, phần lớn do hết giờ chờ. `a6c9206` đã sửa một nguyên nhân (hỏi tên máy chậm) nhưng chưa có kết quả vì GitHub hết máy Mac.
+- GitHub Actions trên Windows: ứng dụng không hiện được cửa sổ (`kill_test.py`, `test_window.py`/`test_firewall.py`). Nghi máy đó thiếu WebView2, chờ nhật ký.
 
 ## Làm tiếp theo thứ tự
 
-1. Đẩy nhánh để GitHub Actions chạy `tests.yml` và `desktop.yml`: lần đầu có kết quả trên Mac.
-2. Đưa bản mới lên hub thật, cài thử một model nhỏ trên GPU.
+1. Sửa các lỗi còn lại trên GitHub Actions.
+2. Dựng lại bộ cài: bản đang có dựng từ `84b6e1d`, chưa có Flow.
 3. Thử tay bộ cài trên một máy Windows khác: UAC đồng ý và từ chối, SmartScreen, máy chưa có WebView2, nâng cấp, gỡ, nhận hub đang chạy bằng tác vụ thật.
-4. README (Đ1 4.2), đo trên hai máy (Đ2 4.5).
-5. Công thức model nhạc (Đ2 7.x), rồi Flow và Muse trong `services/flow/` (Đ3).
+4. Ảnh chụp cho README, đo trên hai máy (Đ2 4.5), nối lại máy thứ hai để nó chạy bản mới.
+5. Công thức model nhạc (Đ2 7.x), rồi Muse và 9router trong hub (Đ3).
 
 ## Phải nhớ
 
-- Chưa thử thật: Mac, GPU, tải từ Hugging Face qua trang, hai máy trong LAN, Tailscale.
+- Chưa thử thật: Mac, hai máy trong LAN với bản mới, Tailscale, video và sửa ảnh của Flow (video tốn credit: hỏi chủ dự án trước), hub tự cài ego lite.
 - llama.cpp b13368 còn lỗi chưa có bản vá (CVE-2026-160148, chỉ làm dừng model đó). Xem lại trước khi phát hành.
 - `run-worker.ps1` không kèm `-Adapters` không còn nghĩa là chỉ D3; cần `-Adapters d3`.
 - Không khởi động lại hay thay hub và D3 đang chạy thật khi chưa được chủ dự án đồng ý.
@@ -47,5 +51,4 @@ Cả bộ: `.venv/Scripts/python -m pytest -q tests -n 8 --dist worksteal`. Rust
 
 ## Chờ chủ dự án quyết
 
-1. Bản đầu có kèm Google Flow không? Nếu có, cần cho phép tạo một ảnh thật bằng tài khoản Google.
-2. Cho đẩy nhánh lên GitHub và đưa bản mới lên hub thật.
+Một máy Windows khác để thử bộ cài.
