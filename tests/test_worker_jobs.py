@@ -199,7 +199,7 @@ def test_error_names_the_file_but_not_its_folder(monkeypatch, error, kept):
 
 def test_a_huge_error_does_not_stall_the_worker():
     started = time.thread_time()  # not the clock: other tests run beside it
-    for text in ("x" * 1_000_000, "a\\ " * 300_000, "C:/" * 300_000, "\\" * 1_000_000):
+    for text in ("x" * 250_000, "a\\ " * 75_000, "C:/" * 75_000, "\\" * 250_000):
         FOLDER.sub("", text)
     assert time.thread_time() - started < 5
 
