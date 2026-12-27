@@ -128,7 +128,10 @@ def page_of(port):
         for _ in range(50):
             try:
                 browser = p.chromium.connect_over_cdp(f"http://127.0.0.1:{port}")
-                break
+                if pages := browser.contexts[0].pages:
+                    break
+                browser.close()  # only the connection
+                raise AssertionError("the debug port answers, but there is no page yet")
             except Exception as e:
                 error = e
                 time.sleep(0.1)
@@ -136,7 +139,7 @@ def page_of(port):
             app = OPENED[port]
             log = (app.folder / "logs" / "app.log").read_text(encoding="utf-8", errors="replace")
             raise AssertionError(f"no page to look at: {error}\nwindows: {list(windows(app.process.pid))}\n{log}")
-        page = browser.contexts[0].pages[0]
+        page = pages[0]
         page.set_default_timeout(10000)
         try:
             yield page
@@ -149,6 +152,7 @@ def test_logs_in_even_with_an_old_key_in_the_window(gui):
     first = gui(key="old-key")
     first.wait_state(**GOOD)
     until(lambda: asked(first, "/seen") == ["/seen?key=old-key"])
+    until(lambda: len(asked(first, "/refused")) == 6)  # the page has said all it has to say
     assert first.quit() == 0
     app = gui()
     app.wait_state(**GOOD)
@@ -180,7 +184,7 @@ def test_closing_the_window_leaves_the_hub_running(gui):
     until(lambda: asked(app, "/seen"))
     started = len(app.marks())
     pid = app.process.pid
-    u32.PostMessageW(windows(pid)["AI Hub: PC-A"], CLOSE, 0, 0)
+    u32.PostMessageW(until(lambda: windows(pid).get("AI Hub: PC-A")), CLOSE, 0, 0)
     dialog = until(lambda: windows(pid).get("dialog"))  # still in the tray
     u32.PostMessageW(dialog, CLOSE, 0, 0)
     until(lambda: not windows(pid))
