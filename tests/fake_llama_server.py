@@ -1,7 +1,9 @@
 """Stand-in for llama-server: the ready line on stderr, chat and embeddings on 127.0.0.1. No model, no GPU.
-The --model file says how loading goes: "hang" is never ready, "exit" prints what a failed load prints and dies.
+The --model file says how loading goes: "hang" is never ready, "exit" prints what a failed load prints and dies,
+"broken" dies too. After "ok" or "broken" and a line end: text that is printed as it is, like that of a real model file.
 The first message (or "input") is the command: "hang" never answers, "exit" dies, "flood" writes 4 MB to stderr
-first, "think" is silent until the client leaves, anything else is echoed back with the process id.
+first, "think" is silent until the client leaves, "refuse" is a 400 with the text after it, anything else is echoed
+back with the process id.
 With "stream" the words of the message come one by one: "long" never stops, "die" exits after three words, "big" is
 40 MB. The file "left" gets a line for every client that left before the end."""
 import http.server, json, os, select, sys, time
@@ -28,8 +30,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.left()
         if cmd == "exit":
             os._exit(1)
-        if cmd == "refuse":
-            return self.answer(400, {"error": {"message": "request exceeds the context size"}})
+        if cmd.startswith("refuse"):
+            return self.answer(400, {"error": {"message": "request exceeds the context size" + cmd[6:]}})
         if cmd == "flood":
             for _ in range(4096):
                 say("x" * 1023)
@@ -86,12 +88,28 @@ class Handler(http.server.BaseHTTPRequestHandler):
         pass
 
 
+class Server(http.server.HTTPServer):
+    allow_reuse_address = False  # on Windows it would share a port that is taken
+
+
 with open(os.path.join(HERE, "pids"), "a") as f:
     f.write(f"{os.getpid()}\n")
 with open(os.path.join(HERE, "seen.json"), "w") as f:
     json.dump({"argv": sys.argv[1:], "env": dict(os.environ)}, f)
-with open(sys.argv[sys.argv.index("--model") + 1]) as f:
-    how = f.read()
+port = int(sys.argv[sys.argv.index("--port") + 1])
+try:
+    server = Server(("127.0.0.1", port), Handler)  # like the real one: before it reads the model
+except OSError:
+    say(f"E srv start: couldn't bind HTTP server socket, hostname: 127.0.0.1, port: {port}")
+    sys.exit(1)
+with open(sys.argv[sys.argv.index("--model") + 1], "rb") as f:
+    how, _, text = f.read().partition(b"\n")
+how = how.decode("utf-8", "replace")
+if how in ("ok", "broken"):
+    sys.stderr.buffer.write(text + b"\n")
+    sys.stderr.flush()
+if how == "broken":
+    sys.exit(1)
 if how == "hang":
     time.sleep(60)
 if how == "slow":
@@ -103,6 +121,5 @@ if how == "exit":
     say("E srv load_model: failed to open '/Users/alice/Library/Application Support/AI Hub/models/m.gguf'")
     say("E api key " + os.environ["LLAMA_API_KEY"])
     sys.exit(1)
-server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
 say(f"0.00.427.084 I srv  server_on_li: listening on http://127.0.0.1:{server.server_port}")
 server.serve_forever()

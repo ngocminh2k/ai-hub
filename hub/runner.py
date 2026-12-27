@@ -2,7 +2,7 @@
 or after IDLE seconds without work (add-model-install, design.md section 8). On Windows each process is in a Job
 Object of its own, held by this process: it and all it starts end with unload(), and with this process however it
 ends. On a Mac the worker's --guard does the second part."""
-import asyncio, collections, contextlib, ctypes, http.client, json, os, re, secrets, subprocess, threading, time
+import asyncio, collections, contextlib, ctypes, http.client, json, os, re, secrets, socket, subprocess, threading, time
 from pathlib import Path
 
 IDLE, REAP_EVERY = 600, 30
@@ -15,7 +15,20 @@ RECIPE_ENV = ("SystemRoot", "SystemDrive", "windir", "PATH", "PATHEXT", "TEMP", 
 # Folders in a log line, Windows then Mac and Linux (spaces included), so that no user name leaves this machine.
 FOLDERS = re.compile(r"(?<![A-Za-z])[A-Za-z]:[\\/]+(?:[^\\/:*?\"<>|\r\n]+[\\/]+)*|(?:[^\s'\"\\]{0,255}\\+){2,}"
                      r"|(?<![\w./])/(?=[^\s/])(?:[^/'\"\r\n:]+/)+")
-LISTENING = re.compile(r"listening on http://127\.0\.0\.1:(\d+)")  # llama-server prints it once the model is loaded
+# Terminal colours, control characters and every line break that str.splitlines knows.
+CONTROL = re.compile(r"(?:\x1b\[[\d;]*m|[\x00-\x1f\x7f-\x9f\u2028\u2029])+")
+
+
+def _plain(text):
+    """One line of what a model process says. A model file can write in it, and the desktop app reads our lines."""
+    return CONTROL.sub(" ", text).rstrip()
+
+
+def _free_port(port=0):
+    """A free port of 127.0.0.1, or `port` itself. OSError when that is taken."""
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", port))
+        return s.getsockname()[1]
 
 
 class LoadFailed(RuntimeError):
@@ -26,11 +39,13 @@ class LoadFailed(RuntimeError):
 class _Child:
     """A model process and all it starts, with its stderr read for as long as it lives."""
 
-    def __init__(self, args, env, cwd, stdout):
+    def __init__(self, args, env, cwd, stdout, port=None):
+        """port: where a llama-server was told to listen."""
         # Windows: suspended and without a window. It runs no instruction before it is in its job.
         self.p = subprocess.Popen(args, env=env, cwd=cwd, stdin=subprocess.PIPE, stdout=stdout, stderr=subprocess.PIPE,
                                   creationflags=0x4 | 0x08000000 if os.name == "nt" else 0)
-        self.job = self.port = self.key = None
+        self.job = self.key = None
+        self.port, self.ready = port, False  # ready: llama-server said that it listens there
         self.stopped = False  # by us, not by itself
         self.tail = collections.deque(maxlen=20)
         self.listening = threading.Event()  # the ready line of llama-server was read, or stderr is closed
@@ -46,10 +61,11 @@ class _Child:
     def _drain(self):
         try:
             while raw := self.p.stderr.readline(4096):
-                line = raw.decode("utf-8", "replace").rstrip()
-                self.tail.append(line)
-                if not self.port and (found := LISTENING.search(line)):
-                    self.port = int(found[1])
+                line = _plain(raw.decode("utf-8", "replace"))
+                self.tail.append(f"| {line}")  # so that no line of a message starts with text of a model file
+                # llama-server prints this once the model is loaded. Never read a port here: a model file can write too
+                if self.port and line.endswith(f"listening on http://127.0.0.1:{self.port}"):
+                    self.ready = True
                     self.listening.set()
         finally:
             self.listening.set()
@@ -232,6 +248,7 @@ class Llama(Served):
         super().__init__(name, vram_mb, [kind])
         self.exe = Path(folder) / ("llama-server.exe" if os.name == "nt" else "llama-server")
         self.model, self.mmproj, self.context, self.on = model, mmproj, context, device
+        self._port = 0  # of the newest start
 
     @property
     def port(self):
@@ -247,20 +264,35 @@ class Llama(Served):
     def _command(self):
         return [str(self.exe), "--model", str(self.model),
                 *(["--mmproj", str(self.mmproj)] if self.mmproj else []),
-                "--alias", self.capability, "--host", "127.0.0.1", "--port", "0", "--ctx-size", str(self.context),
-                "--parallel", "1", "--n-gpu-layers", "0" if self.on == "cpu" else "all", "--fit", "off", "--offline",
+                "--alias", self.capability, "--host", "127.0.0.1", "--port", str(self._port),
+                "--ctx-size", str(self.context), "--parallel", "1",
+                "--n-gpu-layers", "0" if self.on == "cpu" else "all", "--fit", "off", "--offline",
                 "--no-ui", "--no-slots", *(["--embeddings"] if self.actions == ["embedding"] else [])]
 
+    async def _start(self):
+        for more in (True, True, False):
+            try:
+                return await super()._start()
+            except LoadFailed:
+                try:
+                    _free_port(self._port)
+                except OSError:  # another program took it before llama-server did, which then ends at once
+                    if more:
+                        continue
+                raise
+
     def _spawn(self):
+        self._port = _free_port()
         key = secrets.token_hex(32)
         env = {name: os.environ[name] for name in LLAMA_ENV if name in os.environ}
-        child = _Child(self._command(), {**env, "LLAMA_API_KEY": key}, self.exe.parent, subprocess.DEVNULL)
+        child = _Child(self._command(), {**env, "LLAMA_API_KEY": key}, self.exe.parent, subprocess.DEVNULL,
+                       self._port)
         child.key = key
         return child
 
     async def _ready(self, child):
         await asyncio.to_thread(child.listening.wait)  # stop() closes stderr, so this thread always ends
-        if not child.port:
+        if not child.ready:
             raise RuntimeError("llama-server exited")
         self._device = self.on
 
@@ -280,7 +312,7 @@ class Llama(Served):
         status, data = reply
         if status != 200:
             message = (data.get("error") or {}).get("message", "")
-            raise RuntimeError(f"llama-server answered {status}: {str(message)[:500]}")
+            raise RuntimeError(f"llama-server answered {status}: {_plain(str(message))[:500]}")
         return data
 
 
@@ -318,5 +350,5 @@ class Recipe(Served):
     def _result(self, reply):
         self._device = reply.pop("device", self._device)
         if not reply.pop("ok", False):
-            raise RuntimeError(reply.get("error"))
+            raise RuntimeError(_plain(str(reply.get("error"))))
         return reply

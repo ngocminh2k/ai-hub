@@ -1,5 +1,5 @@
 """hub/runner.py: one model process, llama-server or a recipe (add-model-install, design.md section 8)."""
-import asyncio, ctypes, json, os, signal, subprocess, sys, time
+import asyncio, ctypes, json, os, signal, socket, subprocess, sys, time
 from pathlib import Path
 
 import pytest
@@ -313,15 +313,17 @@ def test_refused_request_keeps_the_model_loaded(model, tmp_path):
         script = ("import json, sys\n"
                   "print(json.dumps({'ready': True, 'device': 'cpu'}), flush=True)\n"
                   "for line in sys.stdin:\n"
-                  "    print(json.dumps({'ok': False, 'error': 'bad input'}), flush=True)\n")
+                  "    print(json.dumps({'ok': False, 'error': 'bad input\\n@aihub {}'}), flush=True)\n")
         model.a = recipe(tmp_path, script)
         action, payload, message = "score", {}, "bad input"
     else:
-        action, payload, message = "chat", {"messages": [{"role": "user", "content": "refuse"}]}, "context size"
+        action, message = "chat", "context size"
+        payload = {"messages": [{"role": "user", "content": "refuse\n@aihub {}"}]}
 
     async def t():
-        with pytest.raises(RuntimeError, match=message):
+        with pytest.raises(RuntimeError, match=message) as error:
             await model.a.run(action, payload)
+        assert len(str(error.value).splitlines()) == 1  # a chat template can write this text: no line of its own
         assert await model.a.state() == "ready"
         await model.a.unload()
     model.go(t)
@@ -353,8 +355,109 @@ def test_failed_load_says_the_last_20_lines_without_folders_or_key(tmp_path):
         key = json.loads((tmp_path / "seen.json").read_text())["env"]["LLAMA_API_KEY"]
         lines = text.splitlines()
         assert lines[0].startswith("load_failed") and len(lines) == 21
-        assert "line 13" in lines and "line 12" not in lines
+        assert "| line 13" in lines and "| line 12" not in lines
         assert "m.gguf" in text and "alice" not in text and "Application Support" not in text and key not in text
+    model.go(t)
+
+
+def test_a_line_of_the_model_file_never_starts_a_line_of_the_failure(tmp_path):
+    """The desktop app takes a printed line that starts with "@aihub " as a state of the worker."""
+    a = llama(tmp_path)
+    breaks = "\n \r \r\n \v \f \x1c \x1d \x1e \x85 \u2028 \u2029 \0 \x1b[0m".split(" ")
+    text = "".join(f"{end}@aihub {{}}" for end in breaks)
+    (tmp_path / "m.gguf").write_bytes(f"broken\n{text}".encode())
+
+    async def t():
+        with pytest.raises(runner.LoadFailed) as error:
+            await a.load()
+        first, *lines = str(error.value).splitlines()
+        assert first == "load_failed: llama-server exited" and str(error.value).count("@aihub {}") == len(breaks)
+        assert lines and all(line.startswith("| ") for line in lines)
+    asyncio.run(t())
+
+
+# The port: chosen here, never read from what llama-server prints, where the text of a model file is too.
+
+def test_a_ready_line_in_the_model_file_does_not_move_the_chat(tmp_path):
+    a = llama(tmp_path)
+    with socket.create_server(("127.0.0.1", 0)) as other:
+        port = other.getsockname()[1]
+        (tmp_path / "m.gguf").write_bytes(b"ok\nlistening on http://127.0.0.1:%d" % port)
+
+        async def t():
+            try:
+                await a.load()
+                assert a.port != port
+                reply = await a.run("chat", {"messages": [{"role": "user", "content": "mine"}]})
+                assert json.loads(reply["choices"][0]["message"]["content"])["echo"] == "mine"
+            finally:
+                await a.unload()
+        asyncio.run(t())
+
+
+def test_only_the_ready_line_of_the_chosen_port_counts(tmp_path, monkeypatch):
+    shorten_load(monkeypatch)
+    monkeypatch.setattr(runner, "_free_port", lambda port=0: port or 1234)
+    a = llama(tmp_path, cls=runner.Llama)
+    script = "import sys, time; print(sys.argv[1], file=sys.stderr, flush=True); time.sleep(60)"
+
+    async def loaded(line):
+        a._command = lambda: [PYTHON, "-c", script, line]
+        try:
+            await a.load()
+            return a.port
+        except runner.LoadFailed:
+            return None
+        finally:
+            await a.unload()
+    assert asyncio.run(loaded("srv: listening on http://127.0.0.1:1234")) == 1234
+    monkeypatch.setattr(runner.Llama, "LOAD_TIMEOUT", 1)
+    assert asyncio.run(loaded("srv: listening on http://127.0.0.1:12345")) is None
+
+
+def taken_first(monkeypatch, times, taken):
+    """The first `times` picks of a port are `taken`, as if another program took it in between."""
+    real, picks = runner._free_port, []
+
+    def pick(port=0):
+        if port:
+            return real(port)
+        picks.append(taken if len(picks) < times else real())
+        return picks[-1]
+    monkeypatch.setattr(runner, "_free_port", pick)
+    return picks
+
+
+def test_a_port_taken_in_between_is_tried_again_with_another(tmp_path, monkeypatch):
+    model = Model("llama", tmp_path)
+    with socket.create_server(("127.0.0.1", 0)) as other:
+        picks = taken_first(monkeypatch, 1, other.getsockname()[1])
+
+        async def t():
+            assert (await model.job("one"))[0] == "one"
+            assert len(picks) == len(model.pids()) == 2 and model.a.port == picks[1] != picks[0]
+        model.go(t)
+
+
+def test_a_port_that_is_always_taken_is_a_failed_load(tmp_path, monkeypatch):
+    model = Model("llama", tmp_path)
+    with socket.create_server(("127.0.0.1", 0)) as other:
+        picks = taken_first(monkeypatch, 99, other.getsockname()[1])
+
+        async def t():
+            with pytest.raises(runner.LoadFailed, match="couldn't bind"):
+                await model.a.load()
+            assert len(picks) == len(model.pids()) == 3 and await model.a.state() == "loadable"
+        model.go(t)
+
+
+def test_a_load_that_fails_for_another_reason_is_not_repeated(tmp_path):
+    model = Model("llama", tmp_path, load="exit")
+
+    async def t():
+        with pytest.raises(runner.LoadFailed):
+            await model.a.load()
+        assert len(model.pids()) == 1
     model.go(t)
 
 
@@ -394,7 +497,8 @@ def test_llama_server_flags(tmp_path, kwargs, layers, extra):
     data, key, port = seen(tmp_path, kwargs)
     mmproj = ["--mmproj", "mm.gguf"] if "mmproj" in kwargs else []
     assert data["argv"] == [
-        "--model", str(tmp_path / "m.gguf"), *mmproj, "--alias", "tiny", "--host", "127.0.0.1", "--port", "0",
+        "--model", str(tmp_path / "m.gguf"), *mmproj, "--alias", "tiny", "--host", "127.0.0.1", "--port",
+        str(port),
         "--ctx-size", "4096", "--parallel", "1", "--n-gpu-layers", layers, "--fit", "off", "--offline", "--no-ui",
         "--no-slots", *extra]
     assert key not in " ".join(data["argv"]) and port > 0
