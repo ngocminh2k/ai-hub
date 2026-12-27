@@ -36,4 +36,46 @@ jobs:
       - run: uv pip install --python .venv -r requirements.txt pytest pytest-xdist
       # the pinned nats-server, the way the hub gets it; the tests find it on PATH
       - run: ${{ matrix.python }} -c "from hub import tools; print(tools.ensure('nats-server', '${{ matrix.system }}'))" >> "$GITHUB_PATH"
-      - run: ${{ matrix.python }} -m pytest -q tests -n 4 --dist worksteal -rs
+      # tests that play several machines give each an address of its own; a Mac has 127.0.0.1 only
+      - if: matrix.system == 'macos'
+        run: for i in 2 3 4 5 6 7 8 9; do sudo ifconfig lo0 alias "127.0.0.$i"; done
+      # what no log has told yet: facts about this Mac, never a failure
+      - if: matrix.system == 'macos'
+        continue-on-error: true
+        timeout-minutes: 1
+        run: |
+          cat > "$RUNNER_TEMP/bind.py" <<'E'
+          import socket, sys
+          s = socket.socket()
+          s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, int(sys.argv[3]))
+          try:
+              s.bind((sys.argv[1], int(sys.argv[2])))
+              print("shares the port")
+          except OSError as e:
+              print("refused:", e)
+          E
+          chmod -R a+rX "$RUNNER_TEMP"
+          .venv/bin/python - "$RUNNER_TEMP/bind.py" <<'E'
+          import ifaddr, socket, subprocess, sys
+          for card in ifaddr.get_adapters():
+              for source in [None] + [i.ip[0] for i in card.ips if i.is_IPv6]:
+                  with socket.socket(socket.AF_INET6, socket.SOCK_DGRAM) as s:
+                      try:
+                          if source:
+                              s.bind((source, 0, 0, card.index if source.startswith("fe80") else 0))
+                          s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_MULTICAST_IF, card.index)
+                          s.sendto(bytes(12), ("ff02::fb", 5353, 0, card.index))
+                          said = "sent"
+                      except OSError as e:
+                          said = str(e)
+                  print("ff02::fb over", card.name, "from an own address:" if source else "from any address:", said)
+          with socket.create_server(("0.0.0.0", 0)) as ours:  # as the router: SO_REUSEADDR is set, it listens
+              port = str(ours.getsockname()[1])
+              for who in ([], ["sudo", "-n", "-u", "nobody"]):
+                  for reuse in "01":
+                      said = subprocess.run([*who, "/usr/bin/python3", sys.argv[1], "127.0.0.1", port, reuse], timeout=9,
+                                            capture_output=True, text=True)
+                      print("127.0.0.1 beside 0.0.0.0,", "another user," if who else "same user,", "reuse", reuse,
+                            said.stdout.strip() or said.stderr[-300:])
+          E
+      - run: ${{ matrix.python }} -m pytest -q tests -n 4 --dist worksteal -rfEs

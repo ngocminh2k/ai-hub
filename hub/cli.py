@@ -169,7 +169,7 @@ async def check(machine=None, wait=40, reg=core.REG):
             ok = False
             print(f"the hub's registry does not answer ({type(e).__name__})")
         finally:
-            await nc.close()
+            await core.close(nc)
     print(f"docs {api}/docs")
     return 0 if ok else 1
 
@@ -195,7 +195,7 @@ async def main():
             out = await run(nc, a[1], a[2], json.loads(a[3]) if len(a) > 3 else {}, q)
             print(json.dumps(out, indent=2, ensure_ascii=False))
     finally:
-        await nc.close()
+        await core.close(nc)
 
 
 def cli():

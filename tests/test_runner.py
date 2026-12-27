@@ -515,6 +515,7 @@ def test_llama_server_environment_is_only_the_allowed_names(tmp_path, monkeypatc
     allowed = base | {"LLAMA_API_KEY", "CUDA_VISIBLE_DEVICES", "CUDA_DEVICE_ORDER"}
     if os.name != "nt":
         env.pop("LC_CTYPE", None)  # Python itself sets it in a C locale
+        env.pop("__CF_USER_TEXT_ENCODING", None)  # and macOS this one, in every process
     assert set(env) == allowed and env["LLAMA_API_KEY"] == key != "from-this-machine" and len(key) >= 32
 
 

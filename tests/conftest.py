@@ -7,6 +7,21 @@ import pytest
 
 from hub import core, vram
 
+# every http.server asks this for the name of its address: tens of seconds on some Macs. The product's servers do not,
+# and tests/test_d3.py and tests/test_pairing.py watch that
+socket.getfqdn = lambda name="": name
+
+
+def pytest_terminal_summary(terminalreporter):
+    """Many tests play several machines, each with an address of its own: 127.0.0.1 to 127.0.0.9."""
+    if sys.platform == "darwin":
+        try:
+            socket.create_server(("127.0.0.2", 0)).close()
+        except OSError:
+            terminalreporter.write_line("127.0.0.2 to 127.0.0.9 are missing here, so tests that play several machines "
+                                        "fail. Until the next restart of this Mac: for i in 2 3 4 5 6 7 8 9; do "
+                                        "sudo ifconfig lo0 alias 127.0.0.$i; done", red=True)
+
 
 @pytest.fixture(autouse=True)
 def no_real_gpu(monkeypatch):

@@ -192,7 +192,7 @@ async def main():
     await handover.until(over, app.serve(nc))
     beacon.cancel()
     await asyncio.gather(beacon, return_exceptions=True)
-    await nc.close()
+    await core.close(nc)
 
 
 if __name__ == "__main__":

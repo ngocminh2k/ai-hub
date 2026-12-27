@@ -152,7 +152,7 @@ class Link:
         desk, self._desk = self._desk, None
         await self._leave(desk)
         with contextlib.suppress(OSError):  # broken already
-            await self._nc.close()
+            await core.close(self._nc)
 
     def close(self):
         """Drop the connection; the next request makes a new one."""

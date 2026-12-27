@@ -354,6 +354,16 @@ async def connect():
     return nc
 
 
+async def close(nc):
+    """nc.close(), also at the moment the hub ends: nats-py then cancels its own wait for the old socket, and its
+    close() raises that CancelledError although nobody cancelled the caller."""
+    try:
+        await nc.close()
+    except asyncio.CancelledError:
+        if asyncio.current_task().cancelling():
+            raise
+
+
 async def open_at(ip):
     """One try at one address, for this hub only -> (client or None, True when the hub's certificate answered there:
     alive, even if it then refused the token)."""

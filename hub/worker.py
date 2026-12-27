@@ -629,7 +629,7 @@ class Worker:
             slot.subs = []
             if slot.line:
                 await slot.line.stop()
-        await self.nc.close()  # also drops any pending pull request server-side
+        await core.close(self.nc)  # also drops any pending pull request server-side
         if self.lock:
             self.lock.close()
             self.lock = None

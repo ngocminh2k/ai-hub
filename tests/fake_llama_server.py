@@ -6,7 +6,7 @@ first, "think" is silent until the client leaves, "refuse" is a 400 with the tex
 back with the process id.
 With "stream" the words of the message come one by one: "long" never stops, "die" exits after three words, "big" is
 40 MB. The file "left" gets a line for every client that left before the end."""
-import http.server, json, os, select, sys, time
+import http.server, json, os, select, socketserver, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -90,6 +90,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 class Server(http.server.HTTPServer):
     allow_reuse_address = False  # on Windows it would share a port that is taken
+
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)  # HTTPServer's also looks up a name: tens of seconds on some Macs
+        self.server_name, self.server_port = self.server_address[:2]
 
 
 with open(os.path.join(HERE, "pids"), "a") as f:

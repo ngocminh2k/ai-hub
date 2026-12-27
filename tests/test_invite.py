@@ -86,8 +86,9 @@ def test_the_code_pairs_a_machine_and_hands_over_the_key(hub, monkeypatch, tmp_p
     while (got := invite(hub)[1])["status"] == "waiting" and time.monotonic() < end:
         time.sleep(0.05)
     assert got["status"] == "paired" and got["peer"] == "127.0.0.1" and "code" not in got and not listening(hub.pair)
-    again = invite(hub, "POST")[1]
-    assert again["status"] == "waiting" and again["code"] != code
+    # the next machine, at once: outside Windows the connection of the first one still holds the port for a while
+    status, again = invite(hub, "POST")
+    assert status == 201 and again["status"] == "waiting" and again["code"] != code
 
 
 def test_cancelling_closes_the_port(hub):
@@ -175,6 +176,14 @@ def test_the_port_on_every_card_is_not_shared_with_one_address():
     """Windows lets a plain 0.0.0.0 bind share a port with `invite`, which binds the LAN address. Bound, never
     listening: the firewall of this PC is not asked."""
     old = pairing.open_invite(pairing.Invite("12345678", "t", "c"), "127.0.0.1", 0)
+    if os.name != "nt":  # there a Mac shares it, unless open_invite looks first
+        try:
+            with pytest.raises(OSError):
+                pairing.open_invite(pairing.Invite("12345678", "t", "c"), "0.0.0.0", old.server_address[1])
+        finally:
+            old.shutdown()
+            old.server_close()
+        return
     wide = pairing._Server(("0.0.0.0", old.server_address[1]), pairing._Handler, bind_and_activate=False)
     try:
         with pytest.raises(OSError):

@@ -1,5 +1,5 @@
 """lan-discovery: which address the hub is, host-setup, TLS pinning, announcing and reconnecting."""
-import asyncio, contextlib, json, shutil, socket, ssl, subprocess, sys, threading, time, uuid
+import asyncio, contextlib, json, os, shutil, socket, ssl, subprocess, sys, threading, time, uuid, warnings
 
 import pytest
 
@@ -433,6 +433,40 @@ def test_an_unexpected_error_is_logged_and_the_sockets_closed_while_waiting(monk
     assert "announcing ai-hub.local failed: ValueError: bug" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("cancelled", [False, True])
+def test_closing_while_the_hub_ends_is_no_cancellation(monkeypatch, isolated_hub, cancelled):
+    """nats-py cancels its own wait for the old socket then, and its close() raised that as if the caller had been
+    cancelled. A caller that really is cancelled still is."""
+    (isolated_hub / "token.txt").write_text(TOKEN)
+
+    async def hub(reader, writer):
+        writer.write(b'INFO {"server_id":"x","version":"2.15.4","max_payload":1048576,"proto":1}\r\n')
+        while not (await reader.readline()).startswith(b"PING"):
+            pass
+        writer.write(b"PONG\r\n")
+        await writer.drain()
+        writer.close()  # EOF, as from a hub that ends on a Mac; on Windows a killed one resets the connection
+
+    async def go():
+        server = await asyncio.start_server(hub, "127.0.0.1", 0)
+        monkeypatch.setenv("AI_HUB_URL", f"nats://127.0.0.1:{server.sockets[0].getsockname()[1]}")
+        nc = await core.connect()
+        while not (nc._reconnection_task and nc._transport._io_writer.is_closing()):  # it waits for the old socket
+            await asyncio.sleep(0)
+        if cancelled:
+            asyncio.current_task().cancel()
+        try:
+            await core.close(nc)
+        finally:
+            server.close()
+            assert nc.is_closed
+    if cancelled:
+        with pytest.raises(asyncio.CancelledError):
+            asyncio.run(asyncio.wait_for(go(), 10))
+    else:
+        asyncio.run(asyncio.wait_for(go(), 10))
+
+
 def test_real_sockets_answer_on_the_loopback_card(monkeypatch):
     import ifaddr
     from zeroconf import DNSIncoming, DNSOutgoing, DNSQuestion, const
@@ -456,7 +490,12 @@ def test_real_sockets_answer_on_the_loopback_card(monkeypatch):
                 s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_MULTICAST_IF, card.index)
                 s.settimeout(1)
                 for _ in range(5):
-                    s.sendto(out.packets()[0], ("ff02::fb", 5353, 0, card.index))
+                    try:
+                        s.sendto(out.packets()[0], ("ff02::fb", 5353, 0, card.index))
+                    except OSError as e:  # our own question: nothing was sent that the hub could answer
+                        assert os.name != "nt"
+                        warnings.warn(f"IPv6 not tested, ff02::fb cannot be reached over {card.nice_name} here: {e}")
+                        break
                     with contextlib.suppress(TimeoutError):
                         assert records(DNSIncoming(s.recvfrom(9000)[0])) == [(AAAA, NOBODY)]
                         break

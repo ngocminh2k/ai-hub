@@ -358,6 +358,7 @@ def test_second_server_cannot_take_the_port():
     d3_gateway.Server(("127.0.0.1", port), d3_gateway.H).server_close()  # a restart must not have to wait
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows: elsewhere the other program must be of the same user, who can read the key")
 def test_no_other_program_can_share_the_port():
     """Windows lets a second program bind one address of a port that is open on all, and gives it the requests. Bound,
     never listening: the firewall of this PC is not asked."""

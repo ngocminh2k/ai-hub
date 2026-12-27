@@ -318,7 +318,12 @@ def test_client_that_stops_sending_is_dropped(gateway, monkeypatch):
     raw_systemone(gateway(d3_nc()), 1000, b'{"sta')  # returns only when the gateway closes; else the socket times out
 
 
-@pytest.mark.skipif(not shutil.which("powershell"), reason="needs Windows PowerShell")
+# PowerShell also runs on a Mac, but these scripts start .venv\Scripts\python and cmd
+windows_powershell = pytest.mark.skipif(os.name != "nt" or not shutil.which("powershell"),
+                                        reason="needs Windows PowerShell")
+
+
+@windows_powershell
 def test_exited_process_is_restarted(tmp_path):
     runs = tmp_path / "runs.txt"
     script = (f"& '{ROOT / 'run-loop.ps1'}' -Delay 1 -Run "
@@ -337,7 +342,7 @@ def test_exited_process_is_restarted(tmp_path):
         p.wait(10)
 
 
-@pytest.mark.skipif(not shutil.which("powershell"), reason="needs Windows PowerShell")
+@windows_powershell
 @pytest.mark.parametrize("script,args,key,expected", [
     ("run-gateway.ps1", [], "k", r"gateway\router.py host=0.0.0.0"),
     ("run-gateway.ps1", [], None, r"gateway\d3_gateway.py host=0.0.0.0"),  # the router would refuse to start:
@@ -380,7 +385,7 @@ def test_launch_script_runs_under_the_restart_loop(tmp_path, script, args, key, 
         p.wait(10)
 
 
-@pytest.mark.skipif(not shutil.which("powershell"), reason="needs Windows PowerShell")
+@windows_powershell
 def test_the_gateway_takes_the_router_key_from_ai_hub_dir(tmp_path):
     test_launch_script_runs_under_the_restart_loop(tmp_path, "run-gateway.ps1", [], "k",
                                                    r"gateway\router.py host=0.0.0.0", hub_dir=True)

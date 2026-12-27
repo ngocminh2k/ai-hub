@@ -1,7 +1,7 @@
 """Hub setup (host-setup) and machine pairing: a one-time 8-digit code, SPAKE2 over plain HTTP, then the token
 and the hub's certificate encrypted with the agreed key. Never prints or logs the token; the code is only shown once."""
 import base64, contextlib, datetime, hashlib, http.client, io, json, os, re, secrets, shutil, socket, socketserver, ssl, subprocess
-import sys, threading, time, zipfile
+import errno, sys, threading, time, zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
@@ -240,6 +240,7 @@ class Invite:
                  files=None, api_key=None, addrs=None, name=None):
         self.code, self.clock, self.grace = code.encode(), clock, grace
         self.files, self.peer = files or {}, None  # downloads; the address of the machine that paired
+        self.addrs = addrs or []
         extra = {"api_key": api_key, "addrs": addrs, "name": name}  # only what there is: older hubs send less
         self.answer = json.dumps({"token": token, "cert": cert, "port": nats_port,
                                   **{k: v for k, v in extra.items() if v}}).encode()
@@ -373,7 +374,9 @@ class _Handler(BaseHTTPRequestHandler):
 
 class _Server(ThreadingHTTPServer):
     daemon_threads = True
-    allow_reuse_address = False  # on Windows reuse would let a second program share the port
+    # on Windows reuse would let a second program share the port; elsewhere, without it, the connection of the machine
+    # that just paired keeps the port from the next invite for up to a minute
+    allow_reuse_address = os.name != "nt"
 
     def server_bind(self):
         if os.name == "nt":  # else 0.0.0.0 (the router) shares the port with `invite`, which binds one address
@@ -386,6 +389,15 @@ class _Server(ThreadingHTTPServer):
 
 
 def open_invite(invite_, host, port):
+    if os.name != "nt" and port:  # a Mac lets 0.0.0.0 and one address share a port that is reused: ask for each
+        for ip in ("0.0.0.0", "127.0.0.1", *invite_.addrs):
+            with socket.socket() as s:
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                try:
+                    s.bind((ip, port))
+                except OSError as e:
+                    if e.errno == errno.EADDRINUSE:  # else not an address of this machine any more
+                        raise
     srv = _Server((host, port), _Handler)
     srv.invite = invite_
     threading.Thread(target=srv.serve_forever, args=(0.05,), daemon=True).start()

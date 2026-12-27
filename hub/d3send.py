@@ -28,7 +28,7 @@ async def main():
     finally:
         for k in keys:  # adapter deletes on use; this covers failures before it ran
             await files.delete(nc, k)
-        await nc.close()
+        await core.close(nc)
 
 
 if __name__ == "__main__":
