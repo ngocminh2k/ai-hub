@@ -26,15 +26,15 @@ Kế hoạch nằm ở `KE-HOACH.md`, spec và danh sách việc ở `openspec/c
 
 ## Đang dở
 
-- GitHub Actions xanh hết trên Windows và Mac (`f89e831`), gồm cài, ghép máy và gỡ bằng bộ cài thật.
-- Đang làm: ảnh cho README; cài một model nhỏ rồi chat trên máy của GitHub (Đ2 6.2).
+- GitHub Actions xanh hết trên Windows và Mac (`51b7e44`), gồm cài, ghép máy, cài model nhỏ rồi chat, và gỡ bằng bộ cài thật.
+- Giao diện dễ hiểu hơn và ảnh README: `8acacb2`, `86e4532`.
 
 ## Làm tiếp theo thứ tự
 
 1. Đưa các bản sửa sau `42e0709` lên hub thật ở lần cập nhật tới (chuyển máy chủ, mời máy trên Mac).
-2. Bộ cài Windows dựng từ `5ada93f`, có Flow, SHA-256 `9bd693d3…f282b`: chờ thử trên máy khác.
+2. Bộ cài Windows dựng từ `86e4532`, có Flow và giao diện mới, SHA-256 `132933df…a4a2c`: chờ thử trên máy khác.
 3. Thử tay bộ cài trên một máy Windows khác: UAC đồng ý và từ chối, SmartScreen, máy chưa có WebView2, nâng cấp, gỡ, nhận hub đang chạy bằng tác vụ thật.
-4. Ảnh chụp cho README, đo trên hai máy (Đ2 4.5), nối lại máy thứ hai để nó chạy bản mới.
+4. Đo trên hai máy (Đ2 4.5), nối lại máy thứ hai để nó chạy bản mới.
 5. Công thức model nhạc (Đ2 7.x), rồi Muse và 9router trong hub (Đ3).
 
 ## Phải nhớ
