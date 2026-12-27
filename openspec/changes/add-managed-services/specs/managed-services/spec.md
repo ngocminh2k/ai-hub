@@ -30,8 +30,16 @@ Trang quản lý SHALL liệt kê các dịch vụ đi kèm và cho bật từng
 - **THEN** không có gì được cài, và trang nói phần mềm đó là gì, của ai
 
 #### Scenario: Hub chạy không có ứng dụng
-- **WHEN** hub chạy bằng tác vụ Windows cũ và người dùng bật một dịch vụ
+- **WHEN** hub chạy bằng tác vụ Windows cũ và người dùng bật 9router
 - **THEN** hub nói cần chuyển sang ứng dụng AI Hub, và không cài gì
+
+#### Scenario: Hai yêu cầu Flow cùng lúc
+- **WHEN** một yêu cầu tạo ảnh tới khi Flow đang làm việc khác
+- **THEN** nó chờ tới lượt trong hạn của nó, và hết hạn thì báo bận và nói chưa tạo gì
+
+#### Scenario: Đang dùng bản riêng
+- **WHEN** Google Flow của hub đang tắt
+- **THEN** `flow-*` vẫn được chuyển tới bản người dùng tự cài như trước
 
 ### Requirement: Dẫn từng bước cho việc phải làm tay
 Với việc chỉ con người làm được, trang SHALL liệt kê từng việc theo thứ tự, kèm trạng thái đọc từ dịch vụ. Hub MUST NOT hỏi hay lưu mật khẩu Google hoặc mật khẩu nhà cung cấp.
@@ -45,15 +53,15 @@ Với việc chỉ con người làm được, trang SHALL liệt kê từng vi�
 - **THEN** trang nêu tên máy chủ cần tới để đăng nhập, và không đưa link không mở được từ đây
 
 #### Scenario: Làm xong việc
-- **WHEN** người dùng đăng nhập xong
-- **THEN** việc đó được đánh dấu xong trong vòng 60 giây mà không cần tải lại trang
+- **WHEN** người dùng đăng nhập xong và bấm "Kiểm tra"
+- **THEN** việc đó được đánh dấu xong mà không cần tải lại trang, và không tạo ảnh hay video nào
 
 ### Requirement: Không đụng bản người dùng đang có
 Khi dịch vụ đã chạy trên máy do người dùng tự cài, hub SHALL dùng bản đó. Hub MUST NOT cài đè, dừng, sửa hay gỡ nó.
 
 #### Scenario: Flow đang chạy trong Docker
 - **WHEN** hub được cài trên máy đã chạy `muse-flow2api` bằng Docker
-- **THEN** trang ghi là đang dùng bản của người dùng, và không có nút gỡ
+- **THEN** hub dùng tiếp bản đó tới khi người dùng bật Google Flow của hub, và không bao giờ dừng hay sửa nó
 
 #### Scenario: Cổng do phần mềm khác giữ
 - **WHEN** cổng của dịch vụ do một phần mềm khác giữ

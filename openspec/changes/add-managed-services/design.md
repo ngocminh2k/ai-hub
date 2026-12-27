@@ -23,7 +23,7 @@
 - Trang của hub đảm nhận việc chọn profile và xem ảnh, video.
 - Bản sửa ở repo gốc được đưa sang bằng một thay đổi có người xem, theo commit đã ghi.
 
-Mục 3 tới 8 bên dưới viết cho cách cũ (tải bản ghim cho cả hai). **Phải viết lại phần Flow ở mục 4 và 7 sau phép thử 1.1, trước khi viết code.**
+Bản đầu có Flow. 9router và Muse làm sau; hub vẫn dùng bản người dùng tự cài như hiện nay.
 
 9router vẫn tải bản ghim:
 
@@ -56,21 +56,27 @@ Mỗi dịch vụ xử lý một việc một lúc: bật, tắt và cập nhậ
 | `unsupported` | hệ máy này chưa hỗ trợ |
 
 ### 4. Flow
-Hai tiến trình: ứng dụng, rồi cầu nối. Hub tạo `.env` trong thư mục dữ liệu:
+**Viết lại ngày 2026-12-28 theo kết quả phép thử 1.1.** `flow_bridge.py` chạy một mình, không Docker, không ứng dụng web, tạo được ảnh 2048×2048 trong 33 giây. Nó chỉ dùng thư viện chuẩn Python, nên **Flow chạy ngay trong router**: không tiến trình riêng, không cổng riêng, không token riêng, không cần vỏ Rust. Mục 3 (trừ bảng `state`), 6 và 7 chỉ còn áp dụng cho 9router.
 
-| Biến | Giá trị | Vì sao |
-|---|---|---|
-| `MUSE2API_HOST` | `127.0.0.1` | file mẫu đặt `0.0.0.0` |
-| `MUSE2API_KEY` | ngẫu nhiên 32 byte | để trống thì nó tự tạo và in ra nhật ký |
-| `FLOW_BRIDGE_TOKEN` | ngẫu nhiên 32 byte | |
-| `FLOW_BRIDGE_URL` | `http://127.0.0.1:18701/generate` | |
-| `MUSE2API_HOME` | thư mục dữ liệu | |
+**Code.** `services/flow/`: `bridge.py` là phần điều khiển ego lite lấy từ `tools/flow_bridge.py` (bỏ máy chủ HTTP và `.env`), kèm `LICENSE` và dòng ghi commit gốc `8eb5696`. `gateway/flow.py` là phần nối với router.
 
-Tính năng đường hầm công khai của nó phải tắt (task 1.1 xác nhận). Router hiện chọn đường dẫn `.env` một lần lúc khởi động. Sửa để mỗi yêu cầu chọn lại: `flow` đang do hub quản lý (theo `enabled.json`) thì đọc `.env` này; còn lại thì đọc `AI_ROUTER_MUSE_ENV` hoặc chỗ mặc định như hiện nay. Nhờ vậy bật, tắt không phải khởi động lại router.
+**Bật.** `~/.nats-lan/flow/settings.json`: `{"v": 1, "enabled": false, "profiles": [{"id", "name"}]}`, thay file một lần. Bật thì router tự làm `flow-image` và `flow-video`. Tắt thì chuyển tiếp tới muse-studio như trước, nên người đang dùng bản riêng không bị đổi gì. Mặc định tắt. Trên Mac: `unsupported`, tới khi task 1.3 có kết quả.
 
-ego lite: Windows cài bằng `winget install -e --id CitroLabs.EgoLite --scope user --silent`; trang nói rõ đây là phần mềm của bên thứ ba, **hub không ghim được mã băm** vì địa chỉ tải không gắn phiên bản, và chỉ cài sau khi người dùng đồng ý. Máy không có winget thì trang đưa link trang chủ. Trên Mac dùng bộ cài `.dmg` của hãng, người dùng tự cài.
+**Gọi model.** Cách gọi giữ đúng như `docs/API.md` mục 5 và 6 đang mô tả cho `flow-*`: cùng trường, cùng giá trị mặc định, cùng mã lỗi, cùng dạng trả lời. Chỉ khác:
+- Đang bận thì **chờ tới lượt** trong hạn `timeout` của yêu cầu, thay vì báo bận ngay. Hết hạn mà chưa tới lượt: ảnh trả 429, video thành `failed`, cả hai nói rõ chưa tạo gì. Tối đa 10 việc chờ, quá thì 429.
+- Việc đã tới lượt có đủ hạn `timeout` của nó, không trừ thời gian đã chờ.
+- Mã video có dạng `flow-<32 hex>`, để router biết việc nào của mình. File ảnh, video cũng có tên `flow-<32 hex>.<đuôi>`.
+- Không gửi lại tự động khi đã bấm tạo: có thể mất credit hai lần.
 
-Việc phải làm tay, đọc từ `/v1/models` và cầu nối: đã có ego lite → đã có profile → profile đã đăng nhập → đã chọn profile.
+**Lưu.** `~/.nats-lan/flow/media/` cho file, `~/.nats-lan/flow/tasks/<mã>.json` cho việc video. Router khởi động lại thì việc video đang dở thành `failed` với lý do `interrupted`. File đã tạo không tự xoá. File mẫu nằm trong thư mục tạm, xoá ngay sau việc.
+
+**File mẫu** nhận data URL, base64, hoặc link `/v1/media/flow-…` của chính hub. Link khác trả 422 `remote_media_not_allowed`, giống chat của hub: router không tải hộ địa chỉ người khác đưa. Tài liệu nói rõ điểm khác này so với Muse.
+
+**Chọn profile.** Mỗi lần hỏi đều đọc danh sách thật từ ego lite, theo `id` nên đổi tên không mất. Chưa chọn cái nào thì không dùng cái nào.
+
+**ego lite** cài bằng `winget install -e --id CitroLabs.EgoLite --scope user --silent`, chỉ khi có `accept_third_party`. Trang nói rõ đây là phần mềm của Citro Labs và **hub không ghim được mã băm**. Máy không có winget thì đưa link trang chủ. ego lite đang tắt thì hub mở nó, và nó không được tắt theo hub.
+
+**Việc phải làm tay** (`todo`), theo thứ tự: `ego` đã cài ego lite → `profile` có profile → `selected` đã chọn profile → `signed_in` có ít nhất một profile đã chọn đăng nhập được. Mục cuối đọc từ lần kiểm hoặc lần tạo gần nhất của từng profile; nút "Kiểm tra" mở trang Flow bằng profile đó tới khi thấy ô nhập rồi đóng, **không tạo gì**. Hub không tự mở trình duyệt để kiểm theo chu kỳ.
 
 ### 5. 9router
 Node 24 LTS bản zip, ghim trong `tools.json`. `npm ci --ignore-scripts` vào thư mục phiên bản. Chạy thẳng server, không qua lệnh `9router`:
@@ -103,6 +109,17 @@ Dùng key của hub, bật tắt được từ mọi máy; dạng lỗi theo đ�
 | `POST /v1/admin/services/{tên}` `{"enabled": true, "accept_third_party": true}` | 202; bật hoặc tắt. Flow cần `accept_third_party` khi phải cài ego lite, thiếu thì 409 `needs_consent` |
 | `POST /v1/admin/services/{tên}/update` | 202 |
 | `POST /v1/admin/services/{tên}/retry` | 202 |
+
+**Phần của Flow trong bản đầu:**
+
+| Đường dẫn | Việc |
+|---|---|
+| `GET /v1/admin/services` | chỉ có `flow`. Thêm `profiles`: `[{"id", "name", "selected", "missing", "status": null\|"ok"\|"not_signed_in"\|"no_access"\|"no_credits"\|"needs_consent"\|"error", "message", "checked_at"}]`, và `third_party`: `{"name", "maker", "url", "installed", "can_install"}`. `todo[].done` là true, false, hoặc `null` khi chưa biết. Không mở trình duyệt |
+| `POST /v1/admin/services/flow` `{"enabled", "accept_third_party"?}` | 202 cùng đối tượng dịch vụ |
+| `PUT /v1/admin/services/flow/profiles` `{"ids": ["…"]}` | 200 cùng đối tượng dịch vụ; `id` lạ thì 422 `unknown_profile` |
+| `POST /v1/admin/services/flow/check` `{"id"}` | 200 cùng đối tượng dịch vụ sau khi kiểm xong; đang tạo thì 409 `busy` |
+
+Cập nhật của Flow đi cùng hub, nên không có `/update`. `retry` là gửi lại lệnh bật.
 
 Lỗi: 404 `no_such_service`; 409 `needs_app`, `needs_consent`, `external`, `port_in_use`, `unsupported`, `busy`. Trang hỏi mỗi 2 giây khi đang cài, 10 giây khi có việc phải làm tay, và ngừng hỏi khi mục "Dịch vụ" không mở.
 

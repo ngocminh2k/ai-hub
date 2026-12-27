@@ -26,6 +26,7 @@ Không có. Repo công khai chưa có spec nền nào.
 
 ## Impact
 
-- Mới: `services.json`, `services/9router/` (file khoá phiên bản), `hub/services.py`, `gateway/ui/services.js`.
+- Bản đầu (Flow): `services/flow/`, `gateway/flow.py`, `gateway/ui/services.js`.
+- Sau bản đầu (9router): `services.json`, `services/9router/` (file khoá phiên bản), `hub/services.py`, `gateway/ui/services.js`.
 - Sửa: `gateway/router.py` (đường dẫn quản trị, key của 9router), `tools.json` (thêm Node), `desktop/` (chạy thêm tiến trình của dịch vụ), `README.md`, `docs/`.
 - Cần `add-desktop-app` hoàn thành.
