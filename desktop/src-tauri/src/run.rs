@@ -16,6 +16,7 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Manager};
 
 use crate::config::{Options, Paths, Process, Shipped};
+use crate::firewall;
 use crate::hub::{wait, Action, Health, Hub, Then, HUB_LOST};
 use crate::log::Log;
 use crate::pages;
@@ -25,6 +26,13 @@ use crate::ui::Ui;
 const LONGEST_LINE: u64 = 1 << 16;
 const REPLACED: &str = "Một máy khác trong hub đã thành máy chủ. Máy này giờ là máy tham gia: không phải ghép lại, \
     và model ở đây vẫn dùng được.";
+/// An adopted hub that is not ready by then gives way to the old one again.
+const TRIAL: u64 = 60;
+const GIVEN_BACK: &str = "AI Hub chưa chạy thay hub cũ được, nên hub cũ đã được bật lại như trước. \
+    Mở thư mục nhật ký để xem chi tiết.";
+const NOT_GIVEN_BACK: &str =
+    "AI Hub chưa chạy thay hub cũ được, và Windows không cho bật lại hub cũ. Mở Task Scheduler \
+    và bật lại các tác vụ ghi trong old-tasks.json ở thư mục cấu hình.";
 const DAY: Duration = Duration::from_secs(24 * 3600);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -41,6 +49,7 @@ pub enum Command {
     QuitNow,
     Closed, // the window
     Promote,
+    Adopted, // an old hub was switched off for this one
 }
 
 pub enum Input {
@@ -49,6 +58,7 @@ pub enum Input {
     Exited(u64, i32),
     Do(Command),
     Release(String),
+    Firewall, // its rules may have changed
     Promoted(Result<Value, Refusal>),
     Host((u64, String), String), // the hub's host now, and its name
 }
@@ -92,8 +102,9 @@ pub struct Shown {
     pub role: Option<String>,
     pub jobs: Vec<Job>,
     pub update: Option<String>,
-    pub router: u64, // another number: another router, so the page must be opened again
-    pub lan: bool,   // other machines may reach the hub of this one
+    pub router: u64,   // another number: another router, so the page must be opened again
+    pub lan: bool,     // other machines may reach the hub of this one
+    pub healthy: bool, // all parts are ready, whoever can reach them
     pub promoting: bool,
     pub refused: Option<Refusal>, // why it did not become the host
     pub host: Option<String>,     // the name of the machine that took over as the host
@@ -145,8 +156,10 @@ pub struct Runner {
     since: Instant, // when `hub` was made
     flips: usize,   // role changes in a row that came quickly
     role: Option<String>,
-    promoting: bool, // this machine is becoming the host: its files change, so nothing starts or ends meanwhile
+    trial: Option<Instant>, // until when an adopted hub has to be ready
+    promoting: bool,        // this machine is becoming the host: its files change, so nothing starts or ends meanwhile
     refused: Option<Refusal>,
+    changing: Arc<Mutex<()>>, // held by a page while it writes the hub's files
     // ponytail: in memory, so a host that changed while this app was off is no news; keep it in a file if it should be
     host: Option<(u64, String)>, // (epoch, host_id) of the hub's host, as last seen
     new_host: Option<String>,
@@ -175,8 +188,10 @@ impl Runner {
             since: Instant::now(),
             flips: 0,
             role: None,
+            trial: None,
             promoting: false,
             refused: None,
+            changing: Arc::default(),
             host: None,
             new_host: None,
             seen: Arc::default(),
@@ -196,8 +211,9 @@ impl Runner {
     pub fn attach(&mut self, app: &AppHandle, data: PathBuf) -> crate::ui::Result<()> {
         if let Some(paths) = Arc::get_mut(&mut self.paths) {
             paths.lan_mark = Some(data.join("lan-open"));
+            paths.firewall.clone_from(&self.shipped.firewall);
         }
-        app.manage(pages::Desk::new(&self.send, &self.supervisor, &self.paths, &self.seen));
+        app.manage(pages::Desk::new(&self.send, &self.supervisor, &self.paths, &self.seen, &self.changing));
         self.ui = Some(Ui::new(app, self.send.clone(), data, &self.paths, &self.shipped)?);
         Ok(())
     }
@@ -206,6 +222,7 @@ impl Runner {
     pub fn run(mut self) -> i32 {
         if self.ui.is_some() {
             self.watch_releases();
+            self.watch_firewall();
             if !self.options.autostart {
                 let _ = self.send.send(Input::Do(Command::Open));
             }
@@ -216,11 +233,15 @@ impl Runner {
             if self.options.headless && self.hub.is_none() {
                 return 1; // nobody is there to try again
             }
+            self.judge_trial();
             let now = Instant::now();
             let todo = self.hub.as_mut().map(|h| h.poll(now)).unwrap_or_default();
             todo.into_iter().for_each(|action| self.act(action));
             match self.hub.as_ref().and_then(Hub::stopped).filter(|_| !self.promoting) {
-                Some(Then::Quit) => return 0,
+                Some(Then::Quit) => {
+                    self.leave_trial();
+                    return 0;
+                }
                 Some(Then::Restart) => {
                     let before = self.role.clone();
                     self.start(before);
@@ -231,13 +252,21 @@ impl Runner {
             let complete = self.show();
             // A tray that could not be drawn (no taskbar yet) is tried again.
             let retry = (!complete).then(|| Instant::now() + Duration::from_secs(5));
-            let wake = self.hub.as_ref().and_then(|h| h.wake(Instant::now())).into_iter().chain(retry).min();
+            let wake = self
+                .hub
+                .as_ref()
+                .and_then(|h| h.wake(Instant::now()))
+                .into_iter()
+                .chain(retry)
+                .chain(self.trial.filter(|end| *end > now))
+                .min();
             let input = match wake {
                 Some(at) => self.inbox.recv_timeout(at.saturating_duration_since(Instant::now())),
                 None => self.inbox.recv().map_err(|_| RecvTimeoutError::Disconnected),
             };
             if let Ok(input) = input {
                 if self.handle(input) {
+                    self.leave_trial();
                     return 0;
                 }
             }
@@ -251,7 +280,18 @@ impl Runner {
         (self.hub, self.was_good) = (None, false);
         self.error.clear();
         self.parts.clear();
+        self.paths.look_at_firewall();
         self.show();
+        if self.trial.is_none() && self.left_half_way() {
+            return self.give_back(); // it did not get ready, or the app ended before that was known
+        }
+        self.start_role(before);
+        if self.hub.is_none() && self.trial.take().is_some() {
+            self.give_back();
+        }
+    }
+
+    fn start_role(&mut self, before: Option<String>) {
         match self.role_now() {
             Ok(role) => {
                 if (self.role.as_deref(), role.as_deref()) == (Some("host"), Some("worker")) && self.ui.is_some() {
@@ -263,7 +303,7 @@ impl Runner {
         }
         let Some(role) = self.role.clone() else { return };
         if role == "host" {
-            if let Err(why) = ports_are_free(&self.paths) {
+            if let Err(why) = ports_are_free(&self.paths, 5) {
                 return self.fail(why);
             }
         }
@@ -285,6 +325,52 @@ impl Runner {
         };
         self.parts = list.into_iter().map(part).collect();
         self.say(json!({"event": "starting", "role": role}));
+    }
+
+    // ---- a hub that was adopted ----
+
+    fn judge_trial(&mut self) {
+        let (Some(until), Some(hub)) = (self.trial, &mut self.hub) else { return };
+        let now = Instant::now();
+        if hub.stopping.is_some() {
+            return;
+        }
+        if hub.health(now) == Health::Good {
+            self.trial = None;
+            match self.ask("keep", json!({})) {
+                Ok(_) => self.say(json!({"event": "adopted"})),
+                Err(why) => self.log.note(&why.text),
+            }
+        } else if now >= until || hub.has_failed() {
+            self.trial = None;
+            hub.stop(Then::Restart); // and then `start` gives back
+        }
+    }
+
+    /// A page may be switching the old hub off right now: then what it leaves counts.
+    fn left_half_way(&self) -> bool {
+        self.paths.is_trial() && {
+            let _done = self.changing.lock().unwrap_or_else(|e| e.into_inner());
+            self.paths.is_trial()
+        }
+    }
+
+    fn leave_trial(&mut self) {
+        if self.left_half_way() {
+            self.give_back();
+        }
+    }
+
+    /// The old hub runs again as before. This app's own has ended.
+    fn give_back(&mut self) {
+        self.role = None;
+        let _ = ports_are_free(&self.paths, 15);
+        let done = self.ask("give-back", json!({}));
+        self.say(json!({"event": "given back", "done": done.is_ok()}));
+        self.fail(match done {
+            Ok(_) => Refusal::new("given_back", GIVEN_BACK),
+            Err(why) => Refusal::new(&why.reason, format!("{NOT_GIVEN_BACK} ({})", why.text)),
+        });
     }
 
     fn fail(&mut self, why: Refusal) {
@@ -476,6 +562,20 @@ impl Runner {
             }
             Input::Host(pair, name) => self.host_is(pair, name),
             Input::Do(Command::Promote) => self.promote(),
+            Input::Do(Command::Adopted) => {
+                if self.hub.is_none() {
+                    self.trial = Some(now + Duration::from_secs(self.shipped.trial_seconds.unwrap_or(TRIAL)));
+                    self.start(None);
+                }
+            }
+            Input::Firewall => {
+                let was = self.paths.lan();
+                if !self.promoting && self.paths.look_at_firewall() != was && self.role.as_deref() == Some("host") {
+                    if let Some(hub) = &mut self.hub {
+                        hub.stop(Then::Restart); // to listen where it may now
+                    }
+                }
+            }
             Input::Release(version) => self.update = Some(version),
             Input::Do(Command::Restart) => match &mut self.hub {
                 Some(hub) => hub.stop(Then::Restart),
@@ -595,11 +695,15 @@ impl Runner {
         let bad = bad.join("; ");
         let health = hub.health(now);
         self.was_good |= health == Health::Good;
+        shown.healthy = health == Health::Good;
         (shown.tray, shown.line) = match health {
             Health::Good if shown.role.as_deref() == Some("worker") => match &shown.host {
                 Some(name) => ("good", format!("Đã nối với hub. {name} đang là máy chủ")),
                 None => ("good", "Đã nối với hub".into()),
             },
+            Health::Good if self.ui.is_some() && !shown.lan => {
+                ("attention", "Chạy tốt trên máy này. Máy khác chưa vào được".into())
+            }
             Health::Good => ("good", "Chạy tốt".into()),
             Health::Settling if self.was_good => ("good", format!("Đang mở lại: {}", hub.unready().join(", "))),
             Health::Settling => ("stopped", "Đang khởi động…".into()),
@@ -662,6 +766,15 @@ impl Runner {
         });
     }
 
+    fn watch_firewall(&self) {
+        let (send, paths) = (self.send.clone(), self.paths.clone());
+        spawn(move || {
+            while send.send(Input::Firewall).is_ok() {
+                firewall::wait_for_change(paths.firewall.as_ref());
+            }
+        });
+    }
+
     fn watch_releases(&self) {
         let (send, url) = (self.send.clone(), self.shipped.release.url.clone());
         spawn(move || loop {
@@ -702,7 +815,11 @@ pub fn ask(supervisor: &Supervisor, paths: &Paths, log: &mut Log, verb: &str, in
         let lines = BufReader::new(reader.take(1 << 20)).lines().map_while(Result::ok);
         let _ = send.send(lines.collect::<Vec<_>>());
     });
-    let lines = answer.recv_timeout(Duration::from_secs(if verb == "promote" { 240 } else { 60 })).unwrap_or_default();
+    let patience = match verb {
+        "promote" | "take-over" | "give-back" => 240,
+        _ => 60,
+    };
+    let lines = answer.recv_timeout(Duration::from_secs(patience)).unwrap_or_default();
     tree.kill();
     let _ = child.wait();
     for line in lines.iter().rev() {
@@ -719,10 +836,10 @@ pub fn ask(supervisor: &Supervisor, paths: &Paths, log: &mut Log, verb: &str, in
     Err(Refusal::new("no_answer", format!("Python của AI Hub không trả lời ({verb}). Xem nhật ký.")))
 }
 
-pub fn ports_are_free(p: &Paths) -> Result<(), Refusal> {
+/// Waits `patience` seconds for them: those of a hub that has just ended need a moment.
+pub fn ports_are_free(p: &Paths, patience: u64) -> Result<(), Refusal> {
+    let deadline = Instant::now() + Duration::from_secs(patience);
     for port in [p.nats_port(), p.router_port, p.pair_port] {
-        // Those of an app that was just killed need a moment.
-        let deadline = Instant::now() + Duration::from_secs(5);
         while let Some((_, holder)) = procs::listener(port) {
             if Instant::now() > deadline {
                 return Err(Refusal::new("port_taken", port_taken(port, &holder)));

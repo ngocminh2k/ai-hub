@@ -23,7 +23,53 @@ $rows = @(Get-ScheduledTask | ForEach-Object { $t = $_; $t.Actions | ForEach-Obj
     run = [string]$_.Execute + ' ' + [string]$_.Arguments } } })
 ConvertTo-Json -Compress -InputObject $rows
 """
-TASKS_CMD = ["powershell", "-NoProfile", "-NonInteractive", "-Command", TASKS_SCRIPT] if os.name == "nt" else None
+OLD_TASKS = "old-tasks.json"  # what take_over changed, for the way back
+# Both print the names of the tasks that Windows did not let us change. AI_HUB_OLD_TASKS: the path of OLD_TASKS.
+# Stopping a task ends only its own process, so what that started is ended too: found as its descendants, never by name.
+OFF_SCRIPT = """
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+$bad = @(); $mine = @(); $all = @(Get-CimInstance Win32_Process)
+foreach ($t in (Get-Content -LiteralPath $env:AI_HUB_OLD_TASKS -Raw -Encoding UTF8 | ConvertFrom-Json).tasks) {
+  if ($t.state -eq 'Disabled') { continue }
+  try {
+    $found = @()
+    foreach ($a in (Get-ScheduledTask -TaskName $t.name -TaskPath $t.path).Actions) {
+      $exe = [Environment]::ExpandEnvironmentVariables(([string]$a.Execute).Trim([char]34)); $leaf = Split-Path $exe -Leaf
+      $found += @($all | Where-Object { if ($a.Arguments) { $_.Name -like ($leaf + '*') -and $_.CommandLine -and
+        $_.CommandLine.Contains($a.Arguments) } else { $_.ExecutablePath -eq $exe } }) }
+    [void](Disable-ScheduledTask -TaskName $t.name -TaskPath $t.path -ErrorAction Stop)
+    Stop-ScheduledTask -TaskName $t.name -TaskPath $t.path -ErrorAction Stop
+    $mine += $found
+  } catch { $bad += [string]$t.name }
+}
+for ($i = 0; $i -lt $mine.Count; $i++) {
+  $p = $mine[$i]
+  $mine += @($all | Where-Object { $_.ParentProcessId -eq $p.ProcessId -and $_.CreationDate -ge $p.CreationDate -and
+    $mine.ProcessId -notcontains $_.ProcessId }) }
+foreach ($p in $mine) {
+  $now = Get-CimInstance Win32_Process -Filter ('ProcessId=' + $p.ProcessId)
+  if ($now -and $now.CreationDate -eq $p.CreationDate) {
+    Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue } }
+ConvertTo-Json -Compress -InputObject @($bad)
+"""
+ON_SCRIPT = """
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+$bad = @()
+foreach ($t in (Get-Content -LiteralPath $env:AI_HUB_OLD_TASKS -Raw -Encoding UTF8 | ConvertFrom-Json).tasks) {
+  if ($t.state -eq 'Disabled') { continue }
+  try {
+    $now = (Get-ScheduledTask -TaskName $t.name -TaskPath $t.path).State
+    if ($now -eq 'Disabled') { [void](Enable-ScheduledTask -TaskName $t.name -TaskPath $t.path -ErrorAction Stop) }
+    if ($t.state -eq 'Running' -and $now -ne 'Running') {
+      Start-ScheduledTask -TaskName $t.name -TaskPath $t.path -ErrorAction Stop }
+  } catch { $bad += [string]$t.name }
+}
+ConvertTo-Json -Compress -InputObject @($bad)
+"""
+TASKS_CMD, OFF_CMD, ON_CMD = ([["powershell", "-NoProfile", "-NonInteractive", "-Command", script] for script in
+                               (TASKS_SCRIPT, OFF_SCRIPT, ON_SCRIPT)] if os.name == "nt" else [None] * 3)
 
 
 def nats_server():
@@ -227,21 +273,24 @@ def _problems(directory):
     return problems
 
 
-def old_tasks():
-    """-> (names of the scheduled tasks that run a hub set up by hand, the adapters its workers were started with,
-    None for auto, their machine name or None)."""
+def _task_rows():
+    """One row per action of the scheduled tasks that run a hub set up by hand."""
     if not TASKS_CMD:
-        return [], None, None
+        return []
     try:
         rows = json.loads(core.output(TASKS_CMD, 60).decode("utf-8-sig"))
         rows = [rows] if isinstance(rows, dict) else list(rows)
     except (OSError, ValueError, TypeError, subprocess.SubprocessError):  # without them the old hub keeps its ports
         raise core.HubError("config_incompatible", "cannot read the scheduled tasks of this machine")
+    return [row for row in rows if OLD_TASK.search(str(row.get("run")))]
+
+
+def old_tasks():
+    """-> (names of the scheduled tasks that run a hub set up by hand, the adapters its workers were started with,
+    None for auto, their machine name or None)."""
     names, adapters, machine = [], [], None
-    for row in rows:
+    for row in _task_rows():
         run = str(row.get("run"))
-        if not OLD_TASK.search(run):
-            continue
         folder = row.get("path") or "\\"
         name = row["name"] if folder == "\\" else folder + row["name"]
         if name not in names:
@@ -314,6 +363,58 @@ def change(data):
         raise core.HubError("not_writable", f"cannot write worker.json: {e}")
 
 
+def _switch(command):
+    """Runs OFF_CMD or ON_CMD -> the names of the tasks that could not be changed."""
+    os.environ["AI_HUB_OLD_TASKS"] = str(core.hub_dir() / OLD_TASKS)
+    try:
+        return [str(name) for name in json.loads(core.output(command, 60).decode("utf-8-sig"))]
+    except (OSError, ValueError, TypeError, subprocess.SubprocessError):
+        return ["?"]
+
+
+def take_over(models_dir):
+    """adopt, and switch the old tasks off -> their names. What was there is written down first: until `keep`, give_back
+    can undo all of it, also after a crash."""
+    directory = core.hub_dir()
+    give_back()  # what an earlier try left
+    if problems := _problems(directory):
+        raise core.HubError("config_incompatible", "; ".join(problems))
+    tasks = {(row.get("path") or "\\", row["name"]): row.get("state") for row in _task_rows()}
+    made = [n for n in ("router-key.txt", "worker.json", "host.json") if not (directory / n).exists()]
+    _write(directory / OLD_TASKS, json.dumps({"v": 1, "pending": True, "made": made, "tasks": [
+        {"path": path, "name": name, "state": state} for (path, name), state in tasks.items()]}))
+    try:
+        names = adopt(models_dir)
+    except BaseException:
+        give_back()
+        raise
+    if tasks and (bad := _switch(OFF_CMD)):
+        give_back()
+        raise core.HubError("tasks_denied", "Windows did not let this account switch off: " + ", ".join(bad))
+    return names
+
+
+def give_back():
+    """Undo a take_over that was not kept: the files it made go, and the tasks are again as they were."""
+    record = core.hub_dir() / OLD_TASKS
+    old = _json(record) or {}
+    if not old.get("pending"):
+        return
+    for name in old["made"]:  # first: the old gateway reads router-key.txt when it starts
+        (record.parent / name).unlink(missing_ok=True)
+    if old["tasks"] and (bad := _switch(ON_CMD)):
+        raise core.HubError("tasks_denied", "Windows did not let this account switch on again: " + ", ".join(bad))
+    record.unlink()
+
+
+def keep():
+    """The hub runs without the old tasks. The record stays, for whoever wants them back."""
+    record = core.hub_dir() / OLD_TASKS
+    old = _json(record)
+    if old and old["pending"]:
+        _write(record, json.dumps({**old, "pending": False}))
+
+
 # ---- the command ----
 
 def _handover():
@@ -326,6 +427,9 @@ VERBS = {
     "discover": lambda d: {"hubs": core.discover()},
     "init": lambda d: init(d.get("models_dir"), int(d.get("port", pairing.NATS_PORT))) or {},
     "adopt": lambda d: {"tasks": adopt(d.get("models_dir"))},
+    "take-over": lambda d: {"tasks": take_over(d.get("models_dir"))},
+    "give-back": lambda d: give_back() or {},
+    "keep": lambda d: keep() or {},
     "pair": lambda d: {"hub": pair(d.get("code"), d.get("models_dir"), d.get("host"),
                                    d.get("port", pairing.PAIR_PORT), d.get("replace", False))},
     "promote": lambda d: {"epoch": _handover().promote()},

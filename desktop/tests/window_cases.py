@@ -25,6 +25,8 @@ u32.PostMessageW.argtypes = [W.HWND, W.UINT, W.WPARAM, W.LPARAM]
 u32.GetWindowTextW.argtypes = u32.GetClassNameW.argtypes = [W.HWND, W.LPWSTR, ctypes.c_int]
 CLOSE, COMMAND, OK, CANCEL = 0x10, 0x111, 1, 2
 GOOD = {"tray": "good", "view": "hub"}
+ALONE = {"tray": "attention", "view": "hub", "lan": False, "healthy": True,
+         "line": "Chạy tốt trên máy này. Máy khác chưa vào được"}
 KEY = "k3y-for-this-test"
 # Does with the login link what the hub's page does (design section 10), tells the fake router what it sees, and
 # tries what a page must not be able to do.
@@ -82,22 +84,32 @@ def descendants(pid, name):
 
 
 @pytest.fixture
-def gui(start, bundle, tmp_path):
+def firewall(bundle, tmp_path):
+    return shell.Firewall(tmp_path, bundle)
+
+
+@pytest.fixture
+def gui(start, bundle, tmp_path, firewall):
     """gui(role, ...) -> the app with a window; its hub has a page and a key, and its browser is a file."""
     browser = tmp_path / "browser.txt"
     opener = ["{}", "-X", "utf8", "-c", "import sys; open(sys.argv[1], 'a').write(sys.argv[2] + '\\n')", str(browser)]
     opener[0] = str(bundle / "python" / "python.exe")
     listed = json.loads((bundle / "processes.json").read_text())["processes"]
 
-    def go(role="host", *args, release="http://127.0.0.1:1/", notice=False, debug=0, key=KEY, **options):
-        shell.write_list(bundle, listed, release, opener=opener)
+    def go(role="host", *args, release="http://127.0.0.1:1/", notice=False, debug=0, key=KEY, lan=True, trial=60,
+           **options):
+        """lan: other machines were let in before; None: as the last start left it."""
+        shell.write_list(bundle, listed, release, opener=opener, firewall=firewall.shipped, trial_seconds=trial)
         state = tmp_path / "hồ sơ"
         (state / "desktop").mkdir(parents=True, exist_ok=True)
         (state / "router-key.txt").write_text(key)
         (state / "page.html").write_text(PAGE)
         if not notice:
             (state / "desktop" / "tray-notice-given").touch()
+        if lan:
+            firewall.open(state / "desktop")
         env = {"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": f"--remote-debugging-port={debug}"} if debug else {}
+        env |= firewall.env
         app = start(role, *args, window=True, env=env, **options)
         app.browser = lambda: browser.read_text(encoding="utf-8").split() if browser.exists() else []
         return app
@@ -324,7 +336,7 @@ def fresh(gui, tmp_path):
         (tmp_path / "hồ sơ").mkdir(exist_ok=True)
         (tmp_path / "hồ sơ" / "hubs.json").write_text(json.dumps(hubs))
         debug = shell.free_ports()
-        app = gui(known=False, debug=debug, **options)
+        app = gui(known=False, debug=debug, lan=False, **options)
         app.wait_state(view="none", tray="stopped", line="Chưa thiết lập")
         return app, debug
     return go
@@ -360,8 +372,9 @@ def test_a_hub_in_the_network_is_offered_and_leaving_leaves_nothing(fresh):
         picture(page, "first")
 
 
-def test_a_new_host_only_for_this_machine(fresh, gui):
+def test_a_new_host_only_for_this_machine(fresh, gui, firewall):
     app, debug = fresh()
+    firewall.answer.write_text("declined")
     with page_of(debug) as page:
         page.get_by_text("Chưa thấy hub nào trong mạng").wait_for()
         picture(page, "first-no-hub")
@@ -370,29 +383,110 @@ def test_a_new_host_only_for_this_machine(fresh, gui):
         picture(page, "ports")
         assert verbs(app) == []
         click(page, "Cho phép")
-        page.get_by_role("alert").get_by_text("Chưa mở được cổng").wait_for()  # task 3.7
+        page.get_by_role("alert").get_by_text("Bạn chưa đồng ý khi Windows hỏi quyền").wait_for()
         picture(page, "ports-refused")
         assert verbs(app) == []
         click(page, "Chỉ dùng trên máy này")
-        app.wait_state(**GOOD, role="host", lan=False)
+        app.wait_state(**ALONE, role="host")
         until(lambda: asked(app, "/seen") == ["/seen?key=" + KEY])
     assert [verb for verb, _ in verbs(app)] == ["init"] and verbs(app)[0][1]["models_dir"] == str(app.folder / "models")
     env = json.loads((app.folder / "router.env").read_text())
     assert (env["AI_GATEWAY_HOST"], env["AI_HUB_LAN"]) == ("127.0.0.1", "0")
     assert "AI_HUB_HEADLESS_PAIR_PORT" not in env  # never with a window
     assert app.quit() == 0
-    again = gui(known=False)
-    again.wait_state(**GOOD)  # not asked again
-    assert [verb for verb, _ in verbs(again)] == ["init"]
+    again = gui(known=False, lan=None)
+    again.wait_state(**ALONE)
+    assert [verb for verb, _ in verbs(again)] == ["init"]  # not asked again
+    assert firewall.asked() == ["add"] and firewall.read() == []
 
 
-def test_the_firewall_step_opens_the_hub(gui, tmp_path):
-    (tmp_path / "hồ sơ" / "desktop").mkdir(parents=True)
-    (tmp_path / "hồ sơ" / "desktop" / "lan-open").touch()
-    app = gui()  # the fake router stays on 127.0.0.1 whatever it is told
-    app.wait_state(**GOOD, lan=True)
+def listens(app):
+    """Where the router was told to listen. The fake one stays on 127.0.0.1 all the same."""
     env = json.loads((app.folder / "router.env").read_text())
-    assert (env["AI_GATEWAY_HOST"], env["AI_HUB_LAN"]) == ("0.0.0.0", "1") and "AI_HUB_HEADLESS_PAIR_PORT" not in env
+    assert "AI_HUB_HEADLESS_PAIR_PORT" not in env
+    return env["AI_GATEWAY_HOST"], env["AI_HUB_LAN"]
+
+
+def test_the_firewall_step_opens_the_hub_until_the_rules_are_gone(fresh, gui, firewall):
+    app, debug = fresh()
+    with page_of(debug) as page:
+        click(page, "Làm máy chủ mới")
+        click(page, "Cho phép")
+        app.wait_state(**GOOD, role="host", lan=True)
+    assert listens(app) == ("0.0.0.0", "1") and len(firewall.read()) == 3
+    assert app.quit() == 0
+
+    app = gui(known=False, lan=None, debug=debug)
+    app.wait_state(**GOOD, lan=True)
+    assert firewall.asked() == ["add"]  # no question at the next start
+    until(lambda: asked(app, "/seen"))
+    firewall.write(*firewall.read()[1:])  # somebody deletes one
+    app.wait_state(**ALONE)
+    assert listens(app) == ("127.0.0.1", "0")
+    app.command("machine")
+    with page_of(debug) as page:
+        click(page, "Cho máy khác vào")
+        click(page, "Cho phép")
+        app.wait_state(**GOOD, lan=True)
+    assert listens(app) == ("0.0.0.0", "1") and len(firewall.read()) == 3 and firewall.asked() == ["add"] * 2
+
+
+def leave(app, bundle, firewall, *how):
+    """What the installer runs."""
+    argv = [str(shell.EXE), "--bundle", str(bundle), "--state-dir", str(app.folder), "--port-base", str(app.port),
+            "--processes", str(bundle / "processes.json"), *how]
+    return subprocess.Popen(argv, env={**os.environ, **firewall.env}, stdin=subprocess.DEVNULL)
+
+
+def test_an_update_stops_the_app_and_changes_nothing_else(gui, bundle, firewall):
+    app = gui()
+    app.wait_state(**GOOD)
+    before = firewall.read()
+    assert leave(app, bundle, firewall, "--stop").wait(30) == 0
+    assert app.process.wait(1) == 0  # had ended by then, in its own way
+    assert app.marks("worker")[-1][2] == "end" and shell.gone([app.pid("nats")], 0) == []
+    assert leave(app, bundle, firewall, "--stop").wait(10) == 0  # nothing runs
+    assert leave(app, bundle, firewall, "--quit").wait(10) == 0
+    assert windows(app.process.pid) == {} and firewall.read() == before
+    again = gui(lan=None)
+    again.wait_state(**GOOD, lan=True)
+    assert firewall.asked() == []
+
+
+def test_uninstalling_takes_back_the_rules_and_keeps_the_hub(gui, bundle, firewall):
+    app = gui()
+    app.wait_state(**GOOD)
+    other = firewall.rule(r"C:\other\python.exe", "Protocol=6|LPort=8131")
+    own = firewall.rule(firewall.python, "Protocol=6|LPort=99", group="somebody's")
+    firewall.write(*firewall.read(), other, own)
+    files = {f.name for f in app.folder.iterdir()}
+    leaving = leave(app, bundle, firewall, "--uninstall")
+    dialog = until(lambda: windows(leaving.pid).get("dialog"), 30)
+    text = ctypes.create_unicode_buffer(2000)
+    u32.GetDlgItemTextW(W.HWND(dialog), 0xFFFF, text, 2000)
+    assert str(app.folder) in text.value and str(app.folder / "models") in text.value, text.value
+    assert "tường lửa" not in text.value and app.process.poll() == 0
+    u32.PostMessageW(dialog, CLOSE, 0, 0)
+    assert leaving.wait(10) == 0
+    assert firewall.read() == [other, own] and firewall.asked() == ["remove"]
+    assert {f.name for f in app.folder.iterdir()} >= files and not (app.folder / "desktop" / "lan-open").exists()
+    assert leave(app, bundle, firewall, "--uninstall", "--silent").wait(20) == 0
+    assert firewall.asked() == ["remove"]  # nothing left to ask for
+    again = gui(known=False, lan=None)  # installed again: the same hub, and other machines are let in anew
+    again.wait_state(**ALONE, role="host")
+
+
+def test_uninstalling_without_the_right_to_says_what_is_left(gui, bundle, firewall):
+    app = gui()
+    app.wait_state(**GOOD)
+    firewall.answer.write_text("declined")
+    leaving = leave(app, bundle, firewall, "--uninstall")
+    dialog = until(lambda: windows(leaving.pid).get("dialog"), 30)
+    text = ctypes.create_unicode_buffer(2000)
+    u32.GetDlgItemTextW(W.HWND(dialog), 0xFFFF, text, 2000)
+    assert "Luật tường lửa của AI Hub vẫn còn" in text.value, text.value
+    u32.PostMessageW(dialog, CLOSE, 0, 0)
+    assert leaving.wait(10) == 1 and len(firewall.read()) == 3
 
 
 def test_a_taken_port_is_named_before_anything_is_made(fresh):
@@ -410,14 +504,100 @@ def test_a_taken_port_is_named_before_anything_is_made(fresh):
         heading(page, "Cho máy khác vào hub")
 
 
-def test_a_hub_made_by_hand_is_left_alone(fresh, tmp_path):
-    (tmp_path / "hồ sơ").mkdir()
-    (tmp_path / "hồ sơ" / "old-hub.txt").touch()
-    app, debug = fresh()
+@pytest.fixture
+def old_hub(tmp_path):
+    """old_hub() -> a hub made by hand, running here; its port is that of the app's NATS."""
+    made = []
+
+    def go():
+        (tmp_path / "hồ sơ").mkdir()
+        made.append(shell.OldHub(tmp_path / "hồ sơ", shell.free_ports()))
+        until(made[0].serves)
+        return made[0]
+    yield go
+    for hub in made:
+        hub.leave.set()
+
+
+def take_over(page):
+    click(page, "Nhận hub này")
+    heading(page, "Cho máy khác vào hub")
+    click(page, "Cho phép")
+
+
+def test_a_hub_made_by_hand_is_taken_over_after_asking(fresh, old_hub, firewall, gui):
+    old = old_hub()
+    app, debug = fresh(port=old.port)
+    firewall.answer.write_text("declined")
     with page_of(debug) as page:
         heading(page, "Máy này đã có hub")
         assert page.get_by_role("button", name="Làm máy chủ mới").count() == 0
         picture(page, "old-hub")
+        take_over(page)
+        page.get_by_text("Máy này vẫn như cũ.").wait_for()
+        assert verbs(app) == [] and old.serves()
+        firewall.answer.write_text("")
+        click(page, "Cho phép")
+        app.wait_state(**GOOD, role="host", lan=True)
+    until(lambda: len(verbs(app)) == 2)
+    assert verbs(app) == [("take-over", {"models_dir": str(app.folder / "models")}), ("keep", {})]
+    assert app.quit() == 0
+    again = gui(known=False, lan=None, port=old.port)
+    again.wait_state(**GOOD)
+    assert len(verbs(again)) == 2 and not old.serves() and not old.collided
+
+
+def test_an_old_hub_comes_back_when_the_app_does_not_get_ready(fresh, old_hub):
+    old = old_hub()
+    app, debug = fresh(port=old.port, trial=4, plan={"router": "never-ready"})
+    with page_of(debug) as page:
+        heading(page, "Máy này đã có hub")
+        take_over(page)
+        heading(page, "Đang nhận hub…")
+        picture(page, "taking-over")
+        app.wait_state(view="error", tray="stopped")
+        assert "hub cũ đã được bật lại" in app.state["error"]
+        until(old.serves)
+        assert shell.gone([app.pid(n) for n in ("nats", "registry", "router", "worker")], 0) == []
+        assert not old.collided and [verb for verb, _ in verbs(app)] == ["take-over", "give-back"]
+        heading(page, "Chưa chạy được")
+        picture(page, "given-back")
+        click(page, "Thử lại")
+        heading(page, "Máy này đã có hub")
+
+
+@pytest.mark.parametrize("how", ["killed", "quit"])
+def test_an_old_hub_comes_back_when_the_app_ends_before_it_is_ready(fresh, old_hub, gui, how):
+    old = old_hub()
+    app, debug = fresh(port=old.port, plan={"router": "never-ready"})
+    with page_of(debug) as page:
+        take_over(page)
+        app.wait(lambda e: e["event"] == "spawned" and e["id"] == "router")
+        assert not old.serves()
+    if how == "quit":
+        assert app.quit() == 0
+    else:
+        app.process.kill()
+        app.process.wait()
+        again = gui(known=False, lan=None, port=old.port)
+        again.wait_state(view="error")
+    until(old.serves)
+    assert not old.collided and [verb for verb, _ in verbs(app)] == ["take-over", "give-back"]
+
+
+@pytest.mark.parametrize("why, told", [("half", "thiếu hub-key.pem."), ("denied", "bằng quyền quản trị viên")])
+def test_an_old_hub_that_cannot_be_taken_over_goes_on(fresh, old_hub, why, told):
+    old = old_hub()
+    app, debug = fresh(port=old.port)
+    (app.folder / f"{why}.txt").touch()
+    with page_of(debug) as page:
+        take_over(page)
+        heading(page, "Chưa chạy được")
+        text = page.get_by_role("alert").inner_text()
+        assert told in text and "Hub cũ vẫn như trước." in text, text
+        picture(page, f"old-hub-{why}")
+    until(old.serves)
+    assert app.marks() == [] and not (app.folder / "old-tasks.json").exists()
 
 
 def test_joining_by_code(fresh):
@@ -535,15 +715,13 @@ def member(gui, tmp_path):
         hubs.append(http.server.ThreadingHTTPServer(("127.0.0.1", port + 1), Hub))
         threading.Thread(target=hubs[-1].serve_forever, daemon=True).start()
         (state / "desktop").mkdir(parents=True, exist_ok=True)
-        if lan:
-            (state / "desktop" / "lan-open").touch()
         (state / "hub.json").write_text(json.dumps(
             {"url": f"tls://ai-hub.local:{port}", "ip": "127.0.0.1", "hub_id": "a" * 16, "addrs": []}))
         (state / "worker.json").write_text(json.dumps({"machine_id": ME, "name": "PC-B"}))
         if backup:
             (state / "backup.json").write_text('{"saved_at": "2026-12-26T07:05:00Z", "name": "PC-A"}')
         debug = shell.free_ports()
-        app = gui("worker", "--autostart", debug=debug, **options)
+        app = gui("worker", "--autostart", debug=debug, lan=lan, **options)
         app.wait_state(tray="good", line="Đã nối với hub")
         app.command("machine")
         until(lambda: "AI Hub" in windows(app.process.pid))
@@ -602,8 +780,8 @@ def test_this_machine_on_a_host(gui, tmp_path):
     api(state, {**ROW, "name": "PC-A", "gpu": None})
     (state / "worker.json").write_text(json.dumps({"machine_id": ME, "name": "PC-A"}))
     debug = shell.free_ports()
-    app = gui(debug=debug)
-    app.wait_state(**GOOD)
+    app = gui(debug=debug, lan=False)
+    app.wait_state(**ALONE)
     until(lambda: asked(app, "/seen"))
     app.command("machine")
     with page_of(debug) as page:
@@ -614,7 +792,7 @@ def test_this_machine_on_a_host(gui, tmp_path):
         picture(page, "machine-host")
         shell.kill(app.pid("router"))  # what happens to the hub does not take the page away
         app.wait_state(view="restarting")
-        app.wait_state(**GOOD)
+        app.wait_state(**ALONE)
         assert "view=machine" in page.url
         click(page, "Model", exact=True)
         until(lambda: asked(app, "/hash") == ["/hash?model"])
@@ -653,14 +831,17 @@ def test_a_refused_takeover_says_what_to_do(member):
     assert len(app.marks("worker")) == 1
 
 
-def test_no_takeover_while_nobody_could_reach_the_new_host(member):
+def test_no_takeover_while_nobody_could_reach_the_new_host(member, firewall):
     app, debug, _ = member()
+    firewall.answer.write_text("broken")
     with page_of(debug) as page:
         click(page, "Biến máy này thành máy chủ")
         click(page, "Biến thành máy chủ", exact=True)
         heading(page, "Cho máy khác vào hub")
         click(page, "Cho phép")
+        page.get_by_text("Windows không cho thêm luật tường lửa").wait_for()
         page.get_by_text("Máy này vẫn như cũ.").wait_for()
+        assert firewall.read() == []  # the first rule was made, and taken back
         app.command("promote")  # nor by another way
         app.wait(lambda e: e["event"] == "state" and e["refused"] and e["refused"]["reason"] == "lan_closed")
     assert "promote" not in app.asked()

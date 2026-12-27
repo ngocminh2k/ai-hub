@@ -114,6 +114,16 @@ const JOIN = {
   already_paired: "Máy này đang là máy chủ của một hub nên không tham gia hub khác được. Muốn vào hub kia thì dùng một máy khác.",
   bad_request: "Mã có 8 số; địa chỉ là IP hoặc tên máy, không có http:// và số cổng. Sửa lại rồi thử lại.",
 };
+const PORTS = {
+  declined: "Bạn chưa đồng ý khi Windows hỏi quyền.",
+  no_firewall_step: "Hub này dùng cổng riêng nên không mở cho máy khác được.",
+  error: "Windows không cho thêm luật tường lửa. Nếu máy do công ty quản lý, hãy hỏi người quản trị.",
+};
+const SAME = "Hub cũ vẫn như trước.";
+const ADOPT = {
+  tasks_denied: `Windows không cho tài khoản này tắt các tác vụ của hub cũ. Thoát AI Hub, mở lại một lần bằng quyền quản trị viên rồi nhận hub lại. ${SAME}`,
+  not_given_back: "Chưa nhận được hub, và Windows không cho bật lại hết các tác vụ của hub cũ. Mở Task Scheduler rồi bật các tác vụ ghi trong old-tasks.json ở thư mục cấu hình.",
+};
 const HALFWAY = " Nếu máy chủ cũ đã dừng thì mở AI Hub trên máy đó, vào Máy này và bấm “Biến máy này thành máy chủ”.";
 const PROMOTE = {
   no_backup: "Máy chủ không trả lời và máy này chưa có bản sao cấu hình. Bật máy chủ lên rồi thử lại, hoặc bấm nút này trên một máy khác của hub.",
@@ -144,8 +154,12 @@ async function choose() {
     return failed(explain(why), choose);
   }
   if (about.adoptable) {
-    return solo(head("Máy này đã có hub", "Hub đó được dựng tay từ trước và vẫn chạy như cũ. Bản này chưa nhận hub cũ được, nên không thay đổi gì trên máy này."),
-      el("div", { class: "row gap" }, button("Mở thư mục của hub", () => act("files"), "go")));
+    return solo(head("Máy này đã có hub", "Hub đó được dựng tay từ trước, chạy bằng tác vụ Windows. AI Hub chạy thay được, và các máy đã ghép không phải ghép lại."),
+      el("ul", { class: "soft gap" }, el("li", null, "Cấu hình và model đang có được giữ nguyên."), el("li", null, "Các tác vụ cũ chỉ bị tắt, không bị xoá."),
+        el("li", null, "Hub ngừng khoảng một phút. Nếu AI Hub không chạy được, hub cũ tự bật lại."),
+        el("li", null, "Sau đó, muốn hub tự chạy khi bật máy thì chọn “Chạy cùng máy tính” trong Máy này.")),
+      el("div", { class: "row gap" }, button("Nhận hub này", () => ports(adopt, choose, true), "go"), button("Mở thư mục của hub", () => act("files"))),
+      el("p", { class: "soft gap" }, "Chưa muốn nhận thì đóng cửa sổ này. Hub cũ vẫn chạy như trước."));
   }
   const found = el("div", { class: "first", "aria-live": "polite" });
   const host = el("button", { type: "button", class: "choice" }, pic("w100 c-ink"),
@@ -221,6 +235,17 @@ async function checked(choice, host, next) {
   }
 }
 
+async function adopt() {
+  solo(head("Đang nhận hub…", "Đang tắt các tác vụ cũ, rồi AI Hub chạy thay. Trang tự mở khi hub sẵn sàng."), running());
+  try {
+    await invoke("adopt", { modelsDir: about.models_dir });
+  } catch (why) {
+    // names the file that is missing or wrong
+    const what = why.reason === "config_incompatible" && `Cấu hình của hub cũ chưa dùng được: ${why.text.replace(/ \([\w-]+: \w+\)$/, "").replace(/(\S+) is missing/g, "thiếu $1")}. ${SAME}`;
+    failed(what || (ADOPT[why.reason] ?? `${explain(why)} ${SAME}`), choose);
+  }
+}
+
 /** The firewall question. `next`: with or without it; null when `next` makes no sense without it. */
 function ports(next, back, needed = false) {
   const row = el("div", { class: "row gap" });
@@ -232,8 +257,7 @@ function ports(next, back, needed = false) {
       next();
     } catch (why) {
       const only = needed ? "Máy này vẫn như cũ." : "Hub vẫn dùng được trên riêng máy này.";
-      const why_not = why.reason === "no_firewall_step" ? "Bản này chưa có bước mở cổng." : "Bạn đã từ chối, hoặc hệ thống không cho mở.";
-      box.replaceChildren(say("Chưa mở được cổng", `${why_not} ${only}`, { kind: "b" }));
+      box.replaceChildren(say("Chưa mở được cổng", `${why.reason === "busy" ? REASONS.busy : explain(why, PORTS)} ${only}`, { kind: "b" }));
       yes.disabled = false;
       row.lastChild.focus();
     }
@@ -351,7 +375,7 @@ async function machine() {
   const draw = () => {
     if (!about) return;
     const host = now.role === "host";
-    const good = now.tray === "good";
+    const good = now.healthy || now.tray === "good";
     const hubName = facts?.hub || about.backup?.name;
     document.body.dataset.role = now.role || "";
     fill(side, [host], () => menu(host));

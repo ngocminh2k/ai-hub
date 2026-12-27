@@ -28,14 +28,17 @@ with open(state / "asked.txt", "a") as f:
 print("a warning on stderr", file=sys.stderr)
 def file(name, default):
     return json.loads((state / name).read_text(encoding="utf-8")) if (state / name).exists() else default
-def refuse(reason):
-    print(json.dumps({"ok": False, "reason": reason, "message": "English for the log"}))
+def refuse_with(reason, message):
+    print(json.dumps({"ok": False, "reason": reason, "message": message}))
     sys.exit()
+def refuse(reason):
+    refuse_with(reason, "English for the log")
+record = state / "old-tasks.json"
 worker = file("worker.json", {})
 # what a code typed in the window leads to; the rest are for --headless
 codes = {"22222222": "other_hub", "33333333": "refused", "44444444": "not_found", "55555555": "bad_answer"}
 if verb == "status":
-    answer = {"role": role.read_text() if role.exists() else None, "adoptable": (state / "old-hub.txt").exists(),
+    answer = {"role": role.read_text() if role.exists() else None, "adoptable": (state / "tasks.txt").exists(),
               "models_dir": worker.get("models_dir") or str(state / "models"),
               "accept_installs": worker.get("accept_installs", True), "backup": file("backup.json", None)}
 elif verb == "discover":
@@ -56,6 +59,24 @@ elif verb == "check-host":
     if (state / "newer.txt").exists():
         role.write_text("worker")
     answer = {"role": role.read_text()}
+elif verb == "take-over":
+    if (state / "half.txt").exists():
+        refuse_with("config_incompatible", "hub-key.pem is missing")
+    record.write_text('{"v": 1, "pending": true}')
+    if (state / "denied.txt").exists():
+        refuse("tasks_denied")
+    (state / "tasks.txt").write_text("off")
+    role.write_text("host")
+    answer = {"tasks": ["AIHub-Old"]}
+elif verb == "give-back":
+    if file("old-tasks.json", {}).get("pending"):
+        role.unlink(missing_ok=True)
+        (state / "tasks.txt").write_text("on")
+        record.unlink()
+    answer = {}
+elif verb == "keep":
+    record.write_text('{"v": 1, "pending": false}')
+    answer = {}
 elif verb == "promote":
     time.sleep(3)
     if (state / "no-backup.txt").exists():
@@ -250,6 +271,67 @@ class App:
         if self.process.poll() is None:
             self.process.kill()
             self.process.wait(10)
+
+
+class Firewall:
+    """What stands in for the firewall of this machine: firewall.ps1 over fake cmdlets (fakefirewall.ps1)."""
+
+    def __init__(self, folder, bundle):
+        self.rules, self.answer, self.log = (Path(folder) / n for n in ("rules.txt", "answer.txt", "firewall.log"))
+        self.nats, self.python = str(bundle / "bin" / "nats-server.exe"), str(bundle / "python" / "python.exe")
+        self.env = {"SIM_RULES": str(self.rules), "SIM_ANSWER": str(self.answer), "SIM_LOG": str(self.log)}
+        self.run = ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
+                    str(Path(__file__).with_name("fakefirewall.ps1")), str(ROOT / "src-tauri" / "src" / "firewall.ps1")]
+        self.shipped = {"run": self.run, "rules": str(self.rules)}
+
+    def rule(self, program, more, action="Allow", group="AI Hub"):
+        return f"v2.33|Action={action}|Active=TRUE|Dir=In|{more}|App={program}|Name=x|EmbedCtxt={group}|"
+
+    def open(self, data):
+        """As after "Cho phép": the rules, and the app's mark in its folder."""
+        self.write(self.rule(self.nats, "Protocol=6|LPort=4222"), self.rule(self.python, "Protocol=17|LPort=5353"),
+                   self.rule(self.python, "Protocol=6|LPort=8131|LPort=8132"))
+        (data / "lan-open").write_text(self.python, encoding="utf-8")
+
+    def write(self, *rules):
+        self.rules.write_text("".join(r + "\n" for r in rules), encoding="utf-8")
+
+    def read(self):
+        return self.rules.read_text(encoding="utf-8").splitlines() if self.rules.exists() else []
+
+    def asked(self):
+        """What Windows would have asked the user for."""
+        return self.log.read_text().split() if self.log.exists() else []
+
+    def change(self, action):
+        env = {**os.environ, **self.env, "AIHUB_FIREWALL": action, "AIHUB_NATS": self.nats, "AIHUB_PYTHON": self.python}
+        return subprocess.run(self.run, env=env, stdin=subprocess.DEVNULL, capture_output=True)
+
+
+class OldHub(threading.Thread):
+    """A hub that Windows tasks run: it has NATS's port while <state>/tasks.txt says "on"."""
+
+    def __init__(self, state, port):
+        super().__init__(daemon=True)
+        self.tasks, self.port, self.server, self.collided = state / "tasks.txt", port, None, False
+        self.tasks.write_text("on")
+        self.leave = threading.Event()
+        self.start()
+
+    def run(self):
+        while not self.leave.wait(0.05):
+            on = self.tasks.read_text() != "off"
+            if on and not self.server:
+                try:
+                    self.server = socket.create_server(("127.0.0.1", self.port))
+                except OSError:
+                    self.collided = True  # the app's own NATS still runs
+            elif not on and self.server:
+                self.server.close()
+                self.server = None
+
+    def serves(self):
+        return self.server is not None
 
 
 def kill(pid):

@@ -150,7 +150,9 @@ impl Ui {
             Command::Files => self.open_outside(&self.state.to_string_lossy()),
             Command::Download => self.open_outside(&self.release_page),
             Command::Closed => self.closed(),
-            Command::Restart | Command::Promote | Command::Quit | Command::QuitNow => Ok(()), // the runner's
+            Command::Restart | Command::Promote | Command::Adopted | Command::Quit | Command::QuitNow => {
+                Ok(()) // the runner's
+            }
         }
     }
 

@@ -35,12 +35,27 @@ def test_manifest_is_what_the_hub_accepts(repo, tmp_path):
     assert sorted(names) == ["hub/a.py", "hub/new.py", "pair.ps1", "tools.json"]
 
 
-def test_missing_dlls_are_named_not_taken_from_the_system(tmp_path, capsys):
+def test_missing_dlls_are_named_not_taken_from_the_system(tmp_path, capsys, monkeypatch):
+    monkeypatch.delenv("ProgramFiles", raising=False)
+    monkeypatch.setenv("ProgramFiles(x86)", str(tmp_path / "none"))
     (tmp_path / "vcruntime140.dll").write_bytes(b"x")
     (tmp_path / "bin").mkdir()
     assert bundle.copy_dlls(tmp_path, tmp_path / "bin") == ["msvcp140.dll", "vcruntime140_1.dll"]
     assert [p.name for p in (tmp_path / "bin").iterdir()] == ["vcruntime140.dll"]
     assert "System32" in capsys.readouterr().out
+
+
+def test_dlls_come_from_the_newest_redistributable_folder(tmp_path, monkeypatch):
+    monkeypatch.delenv("ProgramFiles", raising=False)
+    monkeypatch.setenv("ProgramFiles(x86)", str(tmp_path))
+    for version in ("14.9.1", "14.44.35112", "v143"):
+        folder = tmp_path / "Microsoft Visual Studio/2022/BuildTools/VC/Redist/MSVC" / version / "x64/Microsoft.VC143.CRT"
+        folder.mkdir(parents=True)
+        for name in bundle.DLLS:
+            (folder / name).write_text(version)
+    (tmp_path / "bin").mkdir()
+    assert bundle.copy_dlls(tmp_path, tmp_path / "bin") == []
+    assert {p.name: p.read_text() for p in (tmp_path / "bin").iterdir()} == dict.fromkeys(bundle.DLLS, "14.44.35112")
 
 
 # ---- the trial ----

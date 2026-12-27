@@ -3,14 +3,26 @@
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::firewall::{self, Double, Programs};
 use crate::procs::Launch;
+
+/// What the installer wants of the app, instead of running it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Leave {
+    Quit, // pass "Thoát" on to the app that runs
+    Stop,
+    Uninstall,
+}
 
 #[derive(Default)]
 pub struct Options {
+    pub leave: Option<Leave>,
+    pub silent: bool, // --uninstall without a message
     pub headless: bool,
     pub autostart: bool, // started by the system at login: stay in the tray
     pub role: Option<String>,
@@ -28,6 +40,10 @@ impl Options {
             match name.as_str() {
                 "--headless" => o.headless = true,
                 "--autostart" => o.autostart = true,
+                "--quit" => o.leave = Some(Leave::Quit),
+                "--stop" => o.leave = Some(Leave::Stop),
+                "--uninstall" => o.leave = Some(Leave::Uninstall),
+                "--silent" => o.silent = true,
                 "--role" => o.role = Some(value()?).filter(|r| r == "host" || r == "worker"),
                 "--state-dir" => o.state = Some(value()?.into()),
                 "--port-base" => o.port_base = Some(value()?.parse().map_err(|_| "--port-base needs a port")?),
@@ -53,6 +69,10 @@ pub struct Shipped {
     pub processes: Vec<Process>,
     /// What opens a link or a folder, instead of the system's way. For tests: no browser on the screen.
     pub opener: Option<Vec<String>>,
+    /// For tests: not the firewall of the machine they run on.
+    pub firewall: Option<Double>,
+    /// For tests: how long an adopted hub has to get ready.
+    pub trial_seconds: Option<u64>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -94,9 +114,12 @@ pub struct Paths {
     pub app: PathBuf,
     bin: PathBuf,
     headless: bool,
-    /// Made by the firewall step (task 3.7) when it is done; without it only this machine reaches the hub. Kept with
-    /// the app's own files: a copied ~/.nats-lan must not open a machine whose firewall was never asked.
+    /// Made when the firewall step is done, with the program that was let in; without it only this machine reaches the
+    /// hub. Kept with the app's own files: a copied ~/.nats-lan must not open a machine whose firewall was never asked.
     pub lan_mark: Option<PathBuf>,
+    pub firewall: Option<Double>,
+    own_ports: bool,
+    open: AtomicBool, // what `look_at_firewall` found: the same for every process of one start
     nats_port: u16,
     pub router_port: u16,
     pub pair_port: u16,
@@ -125,6 +148,9 @@ impl Paths {
             bin,
             headless: o.headless,
             lan_mark: None,
+            firewall: None,
+            own_ports: o.port_base.is_some(),
+            open: AtomicBool::new(false),
             nats_port,
             router_port,
             pair_port,
@@ -133,7 +159,39 @@ impl Paths {
 
     /// Whether other machines may reach the hub of this one.
     pub fn lan(&self) -> bool {
-        !self.headless && self.lan_mark.as_ref().is_some_and(|mark| mark.exists())
+        self.open.load(Ordering::SeqCst)
+    }
+
+    /// Finds out again. The mark alone is not enough: rules can be deleted, and a program that then listens for other
+    /// machines makes Windows ask, which mostly ends in a rule that blocks it.
+    pub fn look_at_firewall(&self) -> bool {
+        let programs = self.programs();
+        let marked = self.lan_mark.as_ref().and_then(|mark| std::fs::read_to_string(mark).ok());
+        let open = !self.headless
+            && self.has_firewall()
+            && marked.is_some_and(|program| program == programs.python)
+            && firewall::is_open(&programs, self.firewall.as_ref());
+        self.open.store(open, Ordering::SeqCst);
+        open
+    }
+
+    /// The rules are for the standard ports, so a profile with ports of its own has nothing to open.
+    pub fn has_firewall(&self) -> bool {
+        self.firewall.is_some() || !self.own_ports
+    }
+
+    pub fn programs(&self) -> Programs {
+        Programs::new(&self.nats_server(), &self.python)
+    }
+
+    pub fn nats_server(&self) -> PathBuf {
+        self.bin.join(if cfg!(windows) { "nats-server.exe" } else { "nats-server" })
+    }
+
+    /// An old hub was switched off for this one, which has not shown yet that it runs.
+    pub fn is_trial(&self) -> bool {
+        let record = std::fs::read(self.state.join("old-tasks.json")).unwrap_or_default();
+        serde_json::from_slice::<Value>(&record).unwrap_or_default()["pending"] == true
     }
 
     /// hub.json, or null.
@@ -300,12 +358,36 @@ mod tests {
         };
         let closed = ("127.0.0.1".to_owned(), "0".to_owned());
         assert_eq!(seen(&paths), closed);
-        paths.lan_mark = Some(folder.join("lan-open"));
-        assert_eq!(seen(&paths), closed);
-        std::fs::write(folder.join("lan-open"), "").unwrap();
+        let (mark, rules) = (folder.join("lan-open"), folder.join("rules.txt"));
+        paths.lan_mark = Some(mark.clone());
+        paths.firewall = Some(Double { run: vec![], rules: rules.clone() });
+        assert!(!paths.look_at_firewall());
+        std::fs::write(&mark, &paths.programs().python).unwrap();
+        #[cfg(windows)]
+        {
+            assert!(!paths.look_at_firewall()); // the mark, but no rules
+            let rule = |app: &str, ports: &str| {
+                format!("v2.33|Action=Allow|Active=TRUE|Dir=In|{ports}|App={app}|EmbedCtxt=AI Hub|\n")
+            };
+            let Programs { nats, python } = paths.programs();
+            let all = [
+                rule(&nats, "Protocol=6|LPort=4222"),
+                rule(&python, "Protocol=6|LPort=8131|LPort=8132"),
+                rule(&python, "Protocol=17|LPort=5353"),
+            ];
+            std::fs::write(&rules, all.concat()).unwrap();
+        }
+        assert_eq!(seen(&paths), closed); // decided once for all processes of a start
+        assert!(paths.look_at_firewall());
         assert_eq!(seen(&paths), ("0.0.0.0".into(), "1".into()));
+        std::fs::write(&mark, "of an app in another folder").unwrap();
+        assert!(!paths.look_at_firewall());
+        std::fs::write(&mark, &paths.programs().python).unwrap();
+        paths.firewall = None;
+        assert!(!paths.look_at_firewall()); // ports of its own
+        paths.firewall = Some(Double { run: vec![], rules });
         paths.headless = true;
-        assert!(!paths.lan());
+        assert!(!paths.look_at_firewall());
         // the port of the hub that was taken over
         assert_eq!(paths.nats_port(), 5000);
         std::fs::write(folder.join("hub.json"), r#"{"url": "tls://127.0.0.1:6000"}"#).unwrap();

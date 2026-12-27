@@ -14,6 +14,7 @@ use tauri::{AppHandle, State, WebviewWindow};
 use tauri_plugin_autostart::ManagerExt;
 
 use crate::config::Paths;
+use crate::firewall::{self, Why};
 use crate::log::Log;
 use crate::procs::{self, Supervisor};
 use crate::run::{ask, ports_are_free, Command, Input, Refusal, Shown};
@@ -39,9 +40,10 @@ impl Desk {
         supervisor: &Arc<Supervisor>,
         paths: &Arc<Paths>,
         shown: &Arc<Mutex<Shown>>,
+        changing: &Arc<Mutex<()>>,
     ) -> Self {
         let (send, supervisor) = (send.clone(), supervisor.clone());
-        Self { send, supervisor, paths: paths.clone(), shown: shown.clone(), changing: Arc::default() }
+        Self { send, supervisor, paths: paths.clone(), shown: shown.clone(), changing: changing.clone() }
     }
 
     fn shown(&self) -> Shown {
@@ -74,7 +76,21 @@ async fn aside<T: Send + 'static>(desk: State<'_, Desk>, work: impl FnOnce(Desk)
 }
 
 pub fn handler() -> impl Fn(Invoke) -> bool + Send + Sync + 'static {
-    tauri::generate_handler![state, about, hubs, facts, check, allow, begin, join, change, autostart, pick_folder, act]
+    tauri::generate_handler![
+        state,
+        about,
+        hubs,
+        facts,
+        check,
+        allow,
+        begin,
+        adopt,
+        join,
+        change,
+        autostart,
+        pick_folder,
+        act
+    ]
 }
 
 /// What the tray shows.
@@ -133,15 +149,31 @@ async fn check(desk: State<'_, Desk>, models_dir: String, host: bool) -> Answer<
     aside(desk, move |desk| ready_for(&desk.paths, Some(&models_dir), host)).await?
 }
 
-/// The firewall step.
+/// The firewall step: Windows asks the user for administrator rights.
 #[tauri::command]
 async fn allow(desk: State<'_, Desk>) -> Answer<()> {
     aside(desk, |desk| {
-        if desk.paths.lan() {
-            return Ok(());
+        let paths = &desk.paths;
+        let _only = desk.changing.try_lock().map_err(|_| Refusal::new("busy", "another change is being made"))?;
+        let Some(mark) = paths.lan_mark.as_ref().filter(|_| paths.has_firewall()) else {
+            return Err(Refusal::new("no_firewall_step", "a profile with ports of its own"));
+        };
+        let programs = paths.programs();
+        if !firewall::is_open(&programs, paths.firewall.as_ref()) {
+            firewall::change("add", &programs, paths.firewall.as_ref()).map_err(|why| match why {
+                Why::Declined => Refusal::new("declined", "the user said no"),
+                Why::Failed => Refusal::new("firewall_failed", "the rules were not made"),
+            })?;
         }
-        // task 3.7: run `--firewall add`, and make `Paths::lan_mark` when it is done. Until then nothing is opened.
-        Err(Refusal::new("no_firewall_step", "this version has no firewall step"))
+        let write = || {
+            std::fs::create_dir_all(mark.parent()?).ok()?;
+            std::fs::write(mark, &programs.python).ok()
+        };
+        write().ok_or_else(|| Refusal::new("not_writable", "cannot write the mark"))?;
+        if !paths.look_at_firewall() {
+            return Err(Refusal::new("firewall_failed", "the rules are gone again"));
+        }
+        Ok(())
     })
     .await?
 }
@@ -154,6 +186,30 @@ async fn begin(desk: State<'_, Desk>, models_dir: String) -> Answer<Value> {
             ready_for(&desk.paths, Some(&models_dir), true)?;
             desk.ask("init", json!({"models_dir": models_dir, "port": desk.paths.nats_port()}))
         })
+    })
+    .await?
+}
+
+/// Runs the hub that was set up here by hand, instead of its scheduled tasks. The runner gives it a time to get ready
+/// and otherwise brings the old one back.
+#[tauri::command]
+async fn adopt(desk: State<'_, Desk>, models_dir: String) -> Answer<()> {
+    aside(desk, move |desk| {
+        let done = desk.write(false, |desk| {
+            if !desk.paths.look_at_firewall() {
+                // the old hub served other machines
+                return Err(Refusal::new("lan_closed", "the firewall step comes first"));
+            }
+            ready_for(&desk.paths, Some(&models_dir), false)?; // its ports are taken: by the old hub
+            let done = desk
+                .ask("take-over", json!({"models_dir": models_dir}))
+                .and_then(|done| ports_are_free(&desk.paths, 15).map(|()| done));
+            if done.is_err() {
+                desk.ask("give-back", json!({})).map_err(|why| Refusal::new("not_given_back", why.text))?;
+            }
+            done
+        });
+        done.map(|_| drop(desk.send.send(Input::Do(Command::Adopted))))
     })
     .await?
 }
@@ -247,14 +303,14 @@ fn act(desk: State<'_, Desk>, name: &str) {
 
 // ---- what the commands use ----
 
-fn worker(paths: &Paths) -> Value {
+pub fn worker(paths: &Paths) -> Value {
     serde_json::from_slice(&std::fs::read(paths.state.join("worker.json")).unwrap_or_default()).unwrap_or_default()
 }
 
 /// Ports (a host only) and disks, before anything is made.
 pub fn ready_for(paths: &Paths, models: Option<&str>, host: bool) -> Answer<()> {
     if host {
-        ports_are_free(paths)?;
+        ports_are_free(paths, 5)?;
     }
     for folder in [Some(paths.state.as_path()), models.map(Path::new)].into_iter().flatten() {
         let there = folder.ancestors().find(|f| f.is_dir());

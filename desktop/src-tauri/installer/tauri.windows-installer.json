@@ -1,0 +1,11 @@
+{
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "resources": { "target/package/bin/": "bin/", "target/package/python/": "python/", "target/package/app/": "app/" },
+    "windows": {
+      "webviewInstallMode": { "type": "offlineInstaller", "silent": true },
+      "nsis": { "installMode": "currentUser", "languages": ["Vietnamese"], "installerHooks": "installer/hooks.nsh" }
+    }
+  }
+}

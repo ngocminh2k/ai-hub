@@ -43,11 +43,21 @@ def copy_app(app, root=ROOT):
     (app / pairing.MANIFEST).write_text(json.dumps(manifest, indent=1), encoding="utf-8")
 
 
+def redist():
+    """The newest folder of the VC++ runtime that Visual Studio or its Build Tools have for shipping, or None."""
+    roots = [os.environ.get(n, "") for n in ("ProgramFiles", "ProgramFiles(x86)")]
+    found = [f for root in roots if root
+             for f in Path(root, "Microsoft Visual Studio").glob("*/*/VC/Redist/MSVC/*/x64/Microsoft.VC*.CRT")
+             if f.parts[-3].replace(".", "").isdigit() and all((f / n).is_file() for n in DLLS)]
+    return max(found, key=lambda f: [int(n) for n in f.parts[-3].split(".")], default=None)
+
+
 def copy_dlls(python, bin_dir):
     """The VC++ runtime llama.cpp needs (hub/tools.py looks for it next to nats-server) -> what is missing."""
-    missing = [n for n in DLLS if not (python / n).is_file()]
+    source = redist() or python  # all from one place: they belong together
+    missing = [n for n in DLLS if not (source / n).is_file()]
     for name in set(DLLS) - set(missing):
-        shutil.copy2(python / name, bin_dir / name)
+        shutil.copy2(source / name, bin_dir / name)
     if missing:
         print(f"WARNING: not in the packaged Python: {', '.join(missing)}. Before making an installer, put them in "
               f"{bin_dir} from the redistributable folder of Visual Studio or its Build Tools "

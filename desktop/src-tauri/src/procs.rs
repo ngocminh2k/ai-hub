@@ -236,7 +236,7 @@ mod imp {
         Path::new(&String::from_utf16_lossy(&text[..size as usize])).file_name()?.to_str().map(String::from)
     }
 
-    fn wide(text: &str) -> Vec<u16> {
+    pub fn wide(text: &str) -> Vec<u16> {
         text.encode_utf16().chain([0]).collect()
     }
 

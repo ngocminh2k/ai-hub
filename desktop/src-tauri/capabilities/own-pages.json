@@ -13,6 +13,7 @@
     "allow-check",
     "allow-allow",
     "allow-begin",
+    "allow-adopt",
     "allow-join",
     "allow-change",
     "allow-autostart",

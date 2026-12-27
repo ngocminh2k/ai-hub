@@ -355,6 +355,105 @@ def test_adopt_lists_the_old_tasks_and_keeps_their_adapters(isolated_hub, app, t
     assert worker["adapters"] == ["d3", "audiobox", "musicgen"] and worker["name"] == "PC1"
 
 
+@pytest.fixture
+def old_tasks(isolated_hub, tmp_path, monkeypatch):
+    """The three real scripts over faketasks.ps1; the tasks are real processes that wait, each with a child."""
+    if os.name != "nt":
+        pytest.skip("Windows scheduled tasks")
+    need_nats()
+    old_hub(isolated_hub)
+    folder = tmp_path / "old hub"
+    folder.mkdir()
+    (folder / "child.ps1").write_text("Start-Sleep 120")
+    tasks = []
+    for name, script, state in (("AI-Gateway", "run-gateway.ps1", "Running"), ("Máy chạy model", "run-worker.ps1", "Running"),
+                                ("AI-Registry", "run-registry.ps1", "Ready"), ("off", "run-worker.ps1", "Disabled")):
+        path = folder / name.encode("ascii", "replace").decode().replace("?", "_") / script
+        path.parent.mkdir()
+        path.write_text(f"Start-Process powershell -NoNewWindow '-NoProfile -File \"{folder}\\child.ps1\" {name[:5]}'\n"
+                        "Start-Sleep 120")
+        tasks.append({"Name": name, "Exe": "powershell.exe", "Dir": str(folder), "Mark": str(path.parent.name) + "\\" + script,
+                      "Args": f'-NoProfile -ExecutionPolicy Bypass -File "{path}"', "Disabled": state == "Disabled"})
+    listed = tmp_path / "tasks.json"
+    listed.write_text(json.dumps(tasks), encoding="utf-8-sig")
+    fake = (ROOT / "tests" / "faketasks.ps1").read_text(encoding="ascii")
+    for name in ("TASKS", "OFF", "ON"):
+        script = tmp_path / f"{name}.ps1"
+        script.write_text(fake + getattr(hostinit, name + "_SCRIPT"), encoding="ascii")
+        monkeypatch.setattr(hostinit, name + "_CMD",
+                            ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)])
+    monkeypatch.setenv("SIM_TASKS", str(listed))
+    monkeypatch.setenv("SIM_LOG", str(tmp_path / "log.txt"))
+
+    def running():
+        """{pid: command line} of the processes of these tasks and their children."""
+        script = ("[Console]::OutputEncoding=[Text.Encoding]::UTF8; ConvertTo-Json -Compress @(Get-CimInstance Win32_Process "
+                  "-Filter \"Name='powershell.exe'\" | ? { $_.CommandLine -and $_.CommandLine.Contains($env:SIM_FOLDER) } | "
+                  "Select-Object ProcessId,CommandLine)")
+        out = subprocess.run(["powershell", "-NoProfile", "-Command", script], capture_output=True, timeout=60,
+                             env={**os.environ, "SIM_FOLDER": str(folder)}).stdout
+        return {r["ProcessId"]: r["CommandLine"] for r in json.loads(out)}
+
+    def wait(count):
+        for _ in range(40):
+            if len(now := running()) == count:
+                return now
+            time.sleep(0.2)
+        pytest.fail(f"{count} processes expected: {now}")
+    for task in tasks[:2]:
+        subprocess.Popen(f'powershell.exe {task["Args"]}', cwd=folder, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+    wait(4)
+    calls = lambda: (tmp_path / "log.txt").read_text(encoding="utf-8-sig").splitlines()  # noqa: E731
+    state = lambda: {t["Name"]: bool(t["Disabled"]) for t in json.loads(listed.read_text(encoding="utf-8-sig"))}  # noqa: E731
+    yield type("Old", (), {"wait": staticmethod(wait), "calls": staticmethod(calls), "off": staticmethod(state)})
+    for pid in running():
+        subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True)
+
+
+def test_taking_over_switches_the_old_tasks_off_and_giving_back_restores_them(isolated_hub, app, tmp_path, old_tasks):
+    before, was = snapshot(isolated_hub), old_tasks.off()
+    got = app("take-over", {"models_dir": str(tmp_path / "m")})
+    assert got == {"ok": True, "tasks": ["AI-Gateway", "Máy chạy model", "AI-Registry", "off"]}
+    old_tasks.wait(0)  # their children too
+    assert all(old_tasks.off().values()) and not any(c.startswith("Register") for c in old_tasks.calls())
+    after = snapshot(isolated_hub)
+    assert {n: after[n] for n in before} == before and app("status")["role"] == "host"
+    assert app("give-back") == {"ok": True}
+    assert snapshot(isolated_hub) == before and old_tasks.off() == was and app("status")["adoptable"]
+    old_tasks.wait(4)  # only the two that ran run again
+    assert [c for c in old_tasks.calls() if c.startswith("Start")] == ["Start AI-Gateway", "Start Máy chạy model"]
+    assert app("give-back") == {"ok": True} and snapshot(isolated_hub) == before  # nothing left to undo
+
+
+def test_a_hub_that_was_kept_is_not_given_back(isolated_hub, app, tmp_path, old_tasks):
+    app("take-over", {"models_dir": str(tmp_path / "m")})
+    assert app("keep") == {"ok": True}
+    after = snapshot(isolated_hub)
+    assert app("give-back") == {"ok": True} and snapshot(isolated_hub) == after and all(old_tasks.off().values())
+    kept = json.loads(after["old-tasks.json"])
+    assert [(t["name"], t["state"]) for t in kept["tasks"]] == [
+        ("AI-Gateway", "Running"), ("Máy chạy model", "Running"), ("AI-Registry", "Ready"), ("off", "Disabled")]
+
+
+def test_a_task_that_windows_does_not_let_go_stops_the_takeover(isolated_hub, app, tmp_path, old_tasks, monkeypatch):
+    before, was = snapshot(isolated_hub), old_tasks.off()
+    monkeypatch.setenv("SIM_DENY", "AI-Registry")  # the third: two are off by then
+    got = app("take-over", {"models_dir": str(tmp_path / "m")})
+    # switching it on is refused too, but it was never off
+    assert got["reason"] == "tasks_denied" and "AI-Registry" in got["message"]
+    assert old_tasks.off() == was and app("status")["adoptable"]
+    old_tasks.wait(4)
+    assert snapshot(isolated_hub) == before
+
+
+def test_a_bad_config_leaves_the_tasks_alone(isolated_hub, app, tmp_path, old_tasks):
+    (isolated_hub / "hub-key.pem").unlink()
+    before = snapshot(isolated_hub)
+    assert app("take-over", {"models_dir": str(tmp_path / "m")})["reason"] == "config_incompatible"
+    old_tasks.wait(4)
+    assert snapshot(isolated_hub) == before and not (tmp_path / "log.txt").exists()
+
+
 # ---- set ----
 
 def test_set_changes_worker_json(isolated_hub, app, tmp_path):

@@ -64,8 +64,8 @@ nav [aria-current]{background:var(--up);color:var(--ink);box-shadow:0 1px 2px #0
 .m .free{margin-left:auto;font-weight:500}
 .rail{position:relative;height:74px}
 .case{height:100%;width:var(--long,100%);background:var(--slot);border-radius:14px;overflow:hidden;display:flex;gap:3px;padding:5px}
-.bl{border-radius:10px;color:#fff;padding:0 13px;display:flex;flex-direction:column;justify-content:center;line-height:1.25;overflow:hidden;font-weight:600;font-size:15px}
-.bl span,.bl small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bl{border-radius:10px;color:#fff;padding:0 9px;display:flex;flex-direction:column;justify-content:center;line-height:1.25;overflow:hidden;font-weight:600;font-size:15px}
+.bl span,.bl small{overflow:hidden;text-overflow:ellipsis}.bl span{white-space:nowrap}
 .bl small{font-weight:500;font-size:13px}
 .chat{background-color:var(--chat)}.music{background-color:var(--music)}.picture{background-color:var(--picture)}
 .run{background-image:linear-gradient(100deg,#fff0 35%,#ffffff3d 50%,#fff0 65%);background-size:250% 100%;animation:run 2.2s linear infinite}

@@ -169,14 +169,15 @@ Lớp `Served` thay cho năm adapter nhạc: `state()`, `load()`, `run()`, `unlo
 
 **`llama`**
 ```text
-llama-server --model <main> [--mmproj <file>] --alias <tên> --host 127.0.0.1 --port 0
+llama-server --model <main> [--mmproj <file>] --alias <tên> --host 127.0.0.1 --port <cổng>
   --ctx-size <context> --parallel 1 --n-gpu-layers all|0 --fit off --offline --no-ui --no-slots [--embeddings]
 ```
 - `--fit off`: để mặc định thì nó tự đẩy bớt lớp sang CPU mà không báo, làm sai luật VRAM.
 - Key ngẫu nhiên mỗi lần chạy, truyền bằng biến `LLAMA_API_KEY`, không nằm trên dòng lệnh.
 - Môi trường dựng từ danh sách cho phép; mọi `LLAMA_*` có sẵn bị bỏ, vì chúng bật được tính năng nguy hiểm như `--tools`. Không truyền `PATH`; trên Windows chỉ cần `SystemRoot` và key (đã thử).
 - Không bao giờ dùng `--media-path`, `--props`, `--metrics`, `--tools`, `--agent`, `--slot-save-path`, `--connect` (mở đường hầm ra ngoài).
-- Sẵn sàng khi có dòng `listening on http://127.0.0.1:<cổng>`; dòng này chỉ in sau khi nạp xong. Thoát trước đó là `load_failed`, kèm 20 dòng cuối đã bỏ đường dẫn. Hạn nạp 10 phút.
+- Hub tự chọn một cổng trống trước mỗi lần chạy và không bao giờ đọc số cổng từ nhật ký: file model in chữ của nó ra cùng chỗ, nên có thể giả dòng này để hướng câu chat sang cổng khác (tìm ra khi rà bảo mật 6.1).
+- Sẵn sàng khi có dòng `listening on http://127.0.0.1:<cổng>` với đúng cổng đó; dòng này chỉ in sau khi nạp xong. Thoát trước đó là `load_failed`, kèm 20 dòng cuối đã bỏ đường dẫn. Hạn nạp 10 phút.
 - Chạy thử: `chat` hỏi một câu, `max_tokens: 8`; `embedding` một câu. Trả về 200 và có nội dung là đạt.
 - Nhả VRAM bằng cách kết thúc tiến trình.
 - Riêng worker chết thì `llama-server` vẫn sống trên Windows (đã thử). Vì vậy worker trên Windows gắn mỗi tiến trình model vào một Job Object `KILL_ON_JOB_CLOSE` do chính nó giữ; trên Mac, `--guard` của worker dọn cả nhóm khi worker thoát (đợt 1, mục 5).

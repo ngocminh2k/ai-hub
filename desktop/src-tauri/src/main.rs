@@ -4,18 +4,22 @@
 #![windows_subsystem = "windows"]
 
 mod config;
+#[cfg_attr(unix, allow(dead_code))] // only Windows has rules
+mod firewall;
 mod hub;
+mod leave;
 mod log;
 mod pages;
 mod procs;
 mod run;
 mod ui;
 
+use std::path::Path;
 use std::process::exit;
 
 use tauri::Manager;
 
-use config::{Options, Paths, Shipped};
+use config::{Leave, Options, Paths, Shipped};
 use run::{Command, Input, Runner};
 
 fn main() {
@@ -27,10 +31,28 @@ fn main() {
             exit(procs::guard(&args[1..]));
         }
     }
+    #[cfg(windows)]
+    {
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        if args.first().map(String::as_str) == Some("--firewall") {
+            exit(firewall::step(args.get(1).map(String::as_str)));
+        }
+    }
     let set_up = || {
         let options = Options::parse(std::env::args().skip(1))?;
-        let paths = Paths::new(&options)?;
+        let mut paths = Paths::new(&options)?;
         let shipped = Shipped::load(options.processes.as_deref())?;
+        if let Some(leave @ (Leave::Stop | Leave::Uninstall)) = options.leave {
+            let context = context(&options, &paths);
+            leave::stop(&context.config().identifier, &paths);
+            if leave == Leave::Stop {
+                exit(0);
+            }
+            let data = std::env::var_os("LOCALAPPDATA").map(|data| Path::new(&data).join(&context.config().identifier));
+            let own = options.state.is_some().then(|| paths.state.join("desktop"));
+            paths.firewall.clone_from(&shipped.firewall);
+            exit(leave::uninstall(&own.or(data).unwrap_or_default(), &paths, options.silent));
+        }
         // Before Tauri: the web view starts processes of its own, and they must be covered too.
         let supervisor = procs::Supervisor::new().map_err(|e| format!("cannot guard the hub's processes: {e}"))?;
         Ok::<_, String>((options, paths, shipped, supervisor))
@@ -45,16 +67,21 @@ fn main() {
     with_window(options, paths, shipped, supervisor);
 }
 
-fn with_window(options: Options, paths: Paths, shipped: Shipped, supervisor: procs::Supervisor) {
+fn context(options: &Options, paths: &Paths) -> tauri::Context {
     let mut context = tauri::generate_context!();
-    let own_state = options.state.is_some();
-    if own_state {
+    if options.state.is_some() {
         // Another profile is another app: one instance each, and none of them is the user's.
         use std::hash::{DefaultHasher, Hash, Hasher};
         let mut hash = DefaultHasher::new();
         paths.state.hash(&mut hash);
         context.config_mut().identifier += &format!(".{:016x}", hash.finish());
     }
+    context
+}
+
+fn with_window(options: Options, paths: Paths, shipped: Shipped, supervisor: procs::Supervisor) {
+    let context = context(&options, &paths);
+    let (own_state, quit) = (options.state.is_some(), options.leave == Some(Leave::Quit));
     let state = paths.state.clone();
     let mut runner = Runner::new(options, paths, shipped, supervisor);
     let send = runner.sender();
@@ -62,10 +89,16 @@ fn with_window(options: Options, paths: Paths, shipped: Shipped, supervisor: pro
 
     let app = tauri::Builder::default()
         // First: a second app ends here, before it starts anything.
-        .plugin(tauri_plugin_single_instance::init(move |_, _, _| drop(again.send(Input::Do(Command::Open)))))
+        .plugin(tauri_plugin_single_instance::init(move |_, args, _| {
+            let quit = args.iter().any(|a| a == "--quit");
+            drop(again.send(Input::Do(if quit { Command::QuitNow } else { Command::Open })));
+        }))
         .plugin(tauri_plugin_autostart::Builder::new().arg("--autostart").build())
         .invoke_handler(pages::handler())
         .setup(move |app| {
+            if quit {
+                exit(0); // nothing runs that could be told
+            }
             let data = if own_state { state.join("desktop") } else { app.path().app_local_data_dir()? };
             runner.attach(app.handle(), data)?;
             let handle = app.handle().clone();

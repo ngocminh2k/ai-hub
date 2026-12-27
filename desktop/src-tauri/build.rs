@@ -8,6 +8,7 @@ fn main() {
         "check",
         "allow",
         "begin",
+        "adopt",
         "join",
         "change",
         "autostart",
