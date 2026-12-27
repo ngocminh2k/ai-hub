@@ -384,3 +384,15 @@ def test_launch_script_runs_under_the_restart_loop(tmp_path, script, args, key, 
 def test_the_gateway_takes_the_router_key_from_ai_hub_dir(tmp_path):
     test_launch_script_runs_under_the_restart_loop(tmp_path, "run-gateway.ps1", [], "k",
                                                    r"gateway\router.py host=0.0.0.0", hub_dir=True)
+
+
+def test_gateway_binds_without_the_reverse_name_lookup(monkeypatch):
+    """HTTPServer.server_bind calls socket.getfqdn, which takes tens of seconds on some Macs."""
+    def lookup(*a):
+        raise AssertionError("reverse name lookup")
+    monkeypatch.setattr(socket, "getfqdn", lookup)
+    srv = d3_gateway.Server(("127.0.0.1", 0), d3_gateway.H)
+    try:
+        assert srv.server_port == srv.server_address[1] != 0
+    finally:
+        srv.server_close()

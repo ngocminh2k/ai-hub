@@ -312,7 +312,8 @@ mod imp {
 }
 
 /// macOS (and other Unix): the system does not end children with their parent, so each command runs under
-/// `--guard`, this same program, which watches a pipe whose only write end the app holds.
+/// `--guard`, this same program, which watches a pipe whose only write end the app holds. The command and what it
+/// starts are a process group with the guard's process id as its number, so the app can end them without the guard.
 #[cfg(unix)]
 mod imp {
     use std::ffi::CString;
@@ -346,7 +347,7 @@ mod imp {
             let fd = self.lifeline.as_raw_fd();
             let mut guard = Command::new(std::env::current_exe()?);
             guard.arg("--guard").arg(fd.to_string()).arg("--").arg(&launch.exe).args(&launch.args);
-            guard.current_dir(&launch.cwd).env_clear().envs(&launch.env);
+            guard.current_dir(&launch.cwd).env_clear().envs(&launch.env).process_group(0);
             pipes(&mut guard);
             // SAFETY: fcntl is async-signal-safe; it changes the forked child's flag only.
             unsafe {
@@ -372,8 +373,11 @@ mod imp {
             unsafe { libc::kill(self.0, libc::SIGTERM) };
         }
 
-        /// Its process has ended, and the guard has ended what that started. Its process id is free again.
-        pub fn sweep(&self) {}
+        /// The guard has ended. If it was killed, its command and what that started still run: ends them.
+        pub fn sweep(&self) {
+            // SAFETY: a plain system call. While the group has a member, the system gives its number to no other.
+            unsafe { libc::killpg(self.0, libc::SIGKILL) };
+        }
     }
 
     /// Starts a program that is to outlive the app: `open` hands over to the system, which starts it.
@@ -482,9 +486,14 @@ mod imp {
                 libc::signal(signal, stop as extern "C" fn(libc::c_int) as libc::sighandler_t);
             }
         }
-        let Ok(mut child) = Command::new(program).args(rest).process_group(0).spawn() else { return 127 };
-        let group = child.id() as libc::pid_t;
-        // SAFETY: signals the command's own process group.
+        // SAFETY: plain system calls.
+        let (group, home) = unsafe { (libc::getpid(), libc::getpgid(libc::getppid())) };
+        let Ok(mut child) = Command::new(program).args(rest).spawn() else { return 127 };
+        // The command has the group that the app made for this guard; the guard itself goes back to the app's. That
+        // fails only if the app is gone: then the guard ends with the group.
+        // SAFETY: a plain system call.
+        unsafe { libc::setpgid(0, home) };
+        // SAFETY: signals the command's process group.
         let signal = |signal| unsafe { libc::killpg(group, signal) };
 
         while !STOP.load(Ordering::SeqCst) {

@@ -117,6 +117,30 @@ if WINDOWS:
         else:
             app.kill()  # TerminateProcess, the same without taskkill's start-up delay
 
+    def no_web_view(r):
+        """Why there is none, as far as it can be seen from outside; then fails."""
+        def said(*command):
+            done = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace")
+            return (done.stdout + done.stderr).strip()
+        r.watchdog.cancel()
+        print(f"no web view after {time.monotonic() - r.started:.0f}s; the app's exit code: {r.app.poll()}")
+        print("running:", sorted(image(pid) for pid in r.alive()))
+        key = r"\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"  # the WebView2 runtime's
+        for root in (r"HKLM\SOFTWARE\WOW6432Node", r"HKCU\Software"):
+            print("WebView2 in", root, "->", said("reg", "query", root + key, "/v", "pv"))
+        print("who has its client loaded:", said("tasklist", "/M", "EmbeddedBrowserWebView.dll"))
+        print("the app's libraries:", said("tasklist", "/M", "/FI", f"PID eq {r.app.pid}"))
+        while not (came := any(image(pid) == "msedgewebview2.exe" for pid in r.alive())):
+            if time.monotonic() - r.started > 90 or r.app.poll() is not None:
+                break
+            time.sleep(0.2)
+        print(f"{'it came' if came else 'still none'} after {time.monotonic() - r.started:.0f}s")
+        r.app.kill()
+        print("the app said:", *r.lines, r.app.stdout.read().decode(errors="replace"), sep="\n  ")
+        for log in Path(r.folder, "logs").glob("app*"):
+            print(log.name, log.read_text(encoding="utf-8", errors="replace"), sep="\n", flush=True)
+        raise AssertionError("no web view within 20 s")
+
     LIGHT = [os.path.join(os.environ["SystemRoot"], "System32", "PING.EXE"), "-n", "600", "127.0.0.1"]
 else:
     def enter_job():
@@ -252,7 +276,8 @@ def main():
                 time.sleep(0.02)
             if WINDOWS:
                 while not any(image(pid) == "msedgewebview2.exe" for pid in r.alive()):
-                    assert time.monotonic() - r.started < 20, "no web view"
+                    if time.monotonic() - r.started > 20:
+                        no_web_view(r)
                     time.sleep(0.05)
             time.sleep(0.5)
             tree = {int(f.read_text()) for f in files}

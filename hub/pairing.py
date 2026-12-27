@@ -1,6 +1,6 @@
 """Hub setup (host-setup) and machine pairing: a one-time 8-digit code, SPAKE2 over plain HTTP, then the token
 and the hub's certificate encrypted with the agreed key. Never prints or logs the token; the code is only shown once."""
-import base64, contextlib, datetime, hashlib, http.client, io, json, os, re, secrets, shutil, socket, ssl, subprocess
+import base64, contextlib, datetime, hashlib, http.client, io, json, os, re, secrets, shutil, socket, socketserver, ssl, subprocess
 import sys, threading, time, zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path, PurePosixPath
@@ -378,7 +378,8 @@ class _Server(ThreadingHTTPServer):
     def server_bind(self):
         if os.name == "nt":  # else 0.0.0.0 (the router) shares the port with `invite`, which binds one address
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-        super().server_bind()
+        socketserver.TCPServer.server_bind(self)  # HTTPServer's also looks up a name: tens of seconds on some Macs
+        self.server_name, self.server_port = self.server_address[:2]
 
     def handle_error(self, request, client_address):
         pass

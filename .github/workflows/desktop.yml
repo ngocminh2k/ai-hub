@@ -4,7 +4,7 @@ name: desktop
 on:
   push:
     branches: [main, "feat/**"]
-    paths: ["desktop/**", "hub/**", "gateway/**", "adapters/**", "tools.json", ".github/workflows/desktop.yml"]
+    paths: ["desktop/**", "hub/**", "gateway/**", "services/**", "adapters/**", "tools.json", ".github/workflows/desktop.yml"]
   workflow_dispatch:
 
 permissions:
@@ -36,29 +36,44 @@ jobs:
       - run: pipx install uv==0.14.0
       - run: uv venv --python 3.13 .venv
       - run: uv pip install --python .venv -r requirements.txt pytest pytest-xdist playwright
-      - run: ${{ matrix.python }} -c "from hub import tools; print(tools.ensure('nats-server', '${{ matrix.system }}'))" >> "$GITHUB_PATH"
+      - id: setup
+        run: ${{ matrix.python }} -c "from hub import tools; print(tools.ensure('nats-server', '${{ matrix.system }}'))" >> "$GITHUB_PATH"
 
+      # From here on a step that fails does not hide the next ones; each waits only for what it needs.
       - name: Rust
         working-directory: desktop/src-tauri
         run: |
           cargo fmt --check
           cargo clippy --locked --all-targets -- -D warnings
           cargo test --locked
-          cargo build --locked
+      - id: build
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        working-directory: desktop/src-tauri
+        run: cargo build --locked
       - run: ${{ matrix.python }} desktop/tests/kill_test.py
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
       # one after another: their ports are the same
       - run: ${{ matrix.python }} -m pytest -q desktop/tests/test_shell.py -n 4 -rs
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
       - run: ${{ matrix.python }} -m pytest -q desktop/tests/test_window.py desktop/tests/test_firewall.py -rs
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
       - run: ${{ matrix.python }} -m pytest -q desktop/tests/test_real_hub.py -rs
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
 
       - name: Tauri's CLI
+        id: cli
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         working-directory: desktop/src-tauri
         run: cargo install tauri-cli --version 2.11.4 --locked --root target/tools
-      - run: ${{ matrix.python }} desktop/installer.py
+      - id: installer
+        if: ${{ !cancelled() && steps.cli.outcome == 'success' }}
+        run: ${{ matrix.python }} desktop/installer.py
       - run: ${{ matrix.python }} -m pytest -q desktop/tests/test_bundle.py -rs
+        if: ${{ !cancelled() && steps.cli.outcome == 'success' }}
         env:
           AI_HUB_BUNDLE: ${{ github.workspace }}/desktop/src-tauri/target/package
       - name: Install, run, install again, uninstall
+        if: ${{ !cancelled() && steps.installer.outcome == 'success' }}
         run: ${{ matrix.python }} desktop/tests/installed.py --installer desktop/src-tauri/target/release/bundle/${{ matrix.made }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

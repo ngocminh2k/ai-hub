@@ -351,3 +351,15 @@ def test_cli_passes_the_options(monkeypatch):
     assert got == [("pair", None, None), ("pair", "10.0.0.2", None), ("invite", None, False),
                    ("host-setup", False, False), ("host-setup", True, False), ("pair", "h", "1234-5678"),
                    ("invite", "10.0.0.3", True), ("host-setup", False, True)]
+
+
+def test_invite_port_binds_without_the_reverse_name_lookup(monkeypatch):
+    """HTTPServer.server_bind calls socket.getfqdn, which takes tens of seconds on some Macs."""
+    def lookup(*a):
+        raise AssertionError("reverse name lookup")
+    monkeypatch.setattr(socket, "getfqdn", lookup)
+    srv = pairing._Server(("127.0.0.1", 0), pairing._Handler)
+    try:
+        assert srv.server_port == srv.server_address[1] != 0
+    finally:
+        srv.server_close()

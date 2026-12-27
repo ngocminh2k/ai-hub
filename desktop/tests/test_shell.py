@@ -41,13 +41,15 @@ def test_the_users_environment_does_not_reach_the_hub(start):
     assert env["AI_HUB_DIR"] == str(app.folder) and env["AI_HUB_LAN"] == "0"
 
 
-def test_router_killed_once(start):
+@pytest.mark.parametrize("which", ["reported"] if shell.WINDOWS else ["reported", "command"])
+def test_router_killed_once(start, which):
+    """On a Mac the process that the app reports is a guard, and the router itself is its child: either can be killed."""
     app = start(plan={"router": "child"})
     app.wait_state(**GOOD)
     child = int((app.folder / "router.child").read_text())
     others = [app.pid(n) for n in ("nats", "registry", "worker")]
     t0 = time.monotonic()
-    shell.kill(app.pid("router"))
+    shell.kill(app.pid("router") if which == "reported" else app.marks("router")[0][3])
     app.wait_state(view="restarting", tray="good", line="Đang mở lại: router")
     app.wait_state(**GOOD)
     assert time.monotonic() - t0 < 10
@@ -181,7 +183,7 @@ def test_a_port_taken_before_the_start(start, offset, name):
     with socket.create_server(("127.0.0.1", port + offset)):
         app = start(port=port)
         app.wait_state(tray="stopped", view="error")
-        assert f"Cổng {port + offset} đang do chương trình python" in app.state["error"]
+        assert f"cổng {port + offset} đang do chương trình python" in app.state["error"].lower()  # "Python" on a Mac
         assert app.process.wait(5) == 1
         assert app.marks() == []  # nothing was started
 
@@ -193,7 +195,7 @@ def test_the_routers_port_taken_while_it_was_down(start):
     app.wait(lambda e: e["event"] == "exited")
     with socket.create_server(("127.0.0.1", app.port + 1)):
         app.wait_state(tray="attention", view="error")
-        assert f"router (cổng {app.port + 1} đang do chương trình python" in app.state["line"]
+        assert f"router (cổng {app.port + 1} đang do chương trình python" in app.state["line"].lower()
     app.command("restart")  # "Thử lại"
     app.wait_state(**GOOD)
 

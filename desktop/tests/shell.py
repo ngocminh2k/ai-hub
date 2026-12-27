@@ -105,7 +105,7 @@ print(json.dumps({"ok": True, **answer}))
 '''
 
 PART = r'''
-import http.server, json, os, pathlib, socket, subprocess, sys, threading, time
+import http.server, json, os, pathlib, socket, socketserver, subprocess, sys, threading, time
 name, port = sys.argv[1], int(sys.argv[2])
 state = pathlib.Path(os.environ["AI_HUB_DIR"])
 plan = state / (name + ".txt")
@@ -143,7 +143,8 @@ if port:
             self.send_header("Cache-Control", "no-store"); self.end_headers(); self.wfile.write(page)
         def log_message(self, *a): pass
     class S(http.server.ThreadingHTTPServer):
-        allow_reuse_address = False
+        allow_reuse_address = os.name != "nt"  # as the real router
+        server_bind = socketserver.TCPServer.server_bind  # http.server's also looks up a name: very slow on some Macs
     try:
         server = S(("127.0.0.1", port), H)
     except OSError:

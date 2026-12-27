@@ -27,7 +27,7 @@ resolve = lambda host, known=None: known or "127.0.0.1"
 def real(bundle, tmp_path):
     app = bundle / "app"
     shutil.rmtree(app)
-    for name in ("hub", "gateway", "docs"):
+    for name in {"hub", "gateway", "docs", "services"} & {f.name for f in REPO.iterdir()}:
         shutil.copytree(REPO / name, app / name, ignore=shutil.ignore_patterns("__pycache__"))
     (app / "adapters").mkdir()  # no model: none of this machine's may be started
     for name in ("tools.json", "join.ps1"):
