@@ -42,7 +42,7 @@ Task nào thêm đường dẫn API thì sửa luôn `docs/API.md`, `docs/openap
 
 - [x] 4.1 Trang quản lý theo mẫu đã duyệt: Tổng quan đọc `/v1/machines`, thẻ "Dùng từ phần mềm khác", thẻ "Mở từ máy khác" (link, QR), nút Mời, tên hub trên tiêu đề, đường nối LAN hay Tailscale của từng máy, "chưa cài" khác "hỏng"; bỏ link cứng tới cổng 18610 khi Muse chưa cài và câu nhắc Docker; kiểm chứng: test cho "Hub trống vẫn dễ hiểu" và "Chỉ cho người dùng cách gọi hub" xanh trong trình duyệt, dùng được bằng bàn phím
 - [ ] 4.2 Viết lại đầu `README.md` cho người lạ: tải, mở, dùng, ảnh chụp, cách qua SmartScreen và Gatekeeper, cách dùng qua Tailscale, và việc hub không dành cho Internet công khai; phần vận hành chuyển xuống dưới; kiểm chứng: một người ngoài dự án tải, mở và thấy hub chạy mà không hỏi (đủ bốn bước thì kiểm ở task 6.3 của đợt 2)
-- [ ] 4.3 `release.json`, `setup.bat`, `setup.command`; kiểm chứng: test cho "Người tải cả repo" xanh
+- [ ] 4.3 `release.json`, `setup.bat`, `setup.command`; kiểm chứng: test cho "Người tải cả repo" xanh. **Đã viết, xanh trên Windows (21 test); chờ chạy trên Mac qua GitHub Actions; địa chỉ và mã băm điền khi phát hành**
 
 ## 5. Kiểm và phát hành
 

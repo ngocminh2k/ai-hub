@@ -330,6 +330,8 @@ Bước 2 xong mà bước 4 hỏng thì máy cũ đã dừng: màn hình nói r
 - [Mọi máy đã ghép dùng chung một token NATS, nên đọc được việc và giả được nhịp báo của nhau] → chấp nhận: máy đã ghép là máy được tin. NATS không cho giữ token chung và tách quyền cùng lúc (đã thử), nên tách sẽ buộc ghép lại mọi máy.
 
 - [Máy nào đã ghép cũng giữ khoá riêng của hub trong bản sao, nên đủ để thành máy chủ] → chấp nhận: máy đã ghép là máy được tin. Bán hay mất một máy thì đổi token và ghép lại; muốn chắc hơn thì dựng hub mới.
+- [Chép nguyên ổ đĩa của máy chủ sang máy khác rồi bật cả hai thì có hai máy chủ cùng danh tính, không máy nào tự nhường] → giới hạn đã biết: muốn đổi máy chủ thì dùng nút "Thay máy chủ", không chép ổ đĩa.
+- [Ứng dụng cài cho riêng người dùng, nên phần mềm độc đã chạy dưới tài khoản đó có thể tráo file chương trình rồi chờ người dùng đồng ý UAC ở bước tường lửa] → chấp nhận, như mọi ứng dụng cài không cần quyền quản trị. Cách thả DLL cạnh file chương trình thì phải bị chặn.
 
 ## Migration Plan
 

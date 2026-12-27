@@ -1,0 +1,3 @@
+# Kept in GitHub's ZIP download too: cmd needs CRLF, bash needs LF.
+setup.bat text eol=crlf
+setup.command text eol=lf
