@@ -28,15 +28,15 @@ Task nào thêm đường dẫn API thì sửa luôn `docs/API.md`, `docs/openap
 
 ## 3. Ứng dụng
 
-- [ ] 3.1 (xong trên Windows; Mac mới kiểm kiểu, chờ GitHub Actions) Khung Tauri: một bản duy nhất, giữ tiến trình theo `processes.json`, `--guard`, nhật ký xoay, `--headless`; kiểm chứng: test cho "Giữ hub luôn chạy" xanh với tiến trình giả, trên cả hai hệ máy
-- [ ] 3.2 (xong trên Windows; Mac mới kiểm kiểu, chờ GitHub Actions) Khay hệ thống, tự chạy cùng máy, báo bản mới; kiểm chứng: test cho "Khay hệ thống cho biết tình trạng" và "Biết khi có bản mới" xanh, có ảnh chụp ba tình trạng
-- [ ] 3.3 (xong trên Windows; Mac mới kiểm kiểu, chờ GitHub Actions) Cửa sổ mở trang quản lý bằng link đăng nhập; kiểm chứng: test cho "Giao diện trong cửa sổ riêng" xanh, gồm key cũ trong `localStorage` và chương trình khác chiếm cổng 8131 khi router chết
-- [ ] 3.4 (xong trên Windows; Mac mới kiểm kiểu, chờ GitHub Actions) Kiểm cổng và ổ đĩa, màn hình chọn vai trò và "Máy này"; kiểm chứng: test cho "Chọn vai trò ở lần đầu" và "Dừng sớm và nói rõ khi không chạy được" xanh
-- [ ] 3.5 (xong trên Windows; Mac mới kiểm kiểu, chờ GitHub Actions) Tham gia bằng mã trong ứng dụng (cần 2.6 và 2.7), gồm `AI_HUB_HEADLESS_PAIR_PORT` chỉ khi `--headless`; kiểm chứng: hai hồ sơ `--headless` ghép được với nhau trên một máy
+- [x] 3.1 (xong trên Windows và Mac của GitHub Actions 2026-12-28) Khung Tauri: một bản duy nhất, giữ tiến trình theo `processes.json`, `--guard`, nhật ký xoay, `--headless`; kiểm chứng: test cho "Giữ hub luôn chạy" xanh với tiến trình giả, trên cả hai hệ máy
+- [ ] 3.2 (xong trên Windows; trên Mac phần không cửa sổ đã xanh, cửa sổ và khay chờ thử trên Mac thật ở 5.5) Khay hệ thống, tự chạy cùng máy, báo bản mới; kiểm chứng: test cho "Khay hệ thống cho biết tình trạng" và "Biết khi có bản mới" xanh, có ảnh chụp ba tình trạng
+- [ ] 3.3 (xong trên Windows; trên Mac phần không cửa sổ đã xanh, cửa sổ và khay chờ thử trên Mac thật ở 5.5) Cửa sổ mở trang quản lý bằng link đăng nhập; kiểm chứng: test cho "Giao diện trong cửa sổ riêng" xanh, gồm key cũ trong `localStorage` và chương trình khác chiếm cổng 8131 khi router chết
+- [ ] 3.4 (xong trên Windows; trên Mac phần không cửa sổ đã xanh, cửa sổ và khay chờ thử trên Mac thật ở 5.5) Kiểm cổng và ổ đĩa, màn hình chọn vai trò và "Máy này"; kiểm chứng: test cho "Chọn vai trò ở lần đầu" và "Dừng sớm và nói rõ khi không chạy được" xanh
+- [x] 3.5 (xong trên Windows và Mac của GitHub Actions 2026-12-28) Tham gia bằng mã trong ứng dụng (cần 2.6 và 2.7), gồm `AI_HUB_HEADLESS_PAIR_PORT` chỉ khi `--headless`; kiểm chứng: hai hồ sơ `--headless` ghép được với nhau trên một máy
 - [ ] 3.6 (code và test với tác vụ giả xong; còn thử với NATS thật và tác vụ thật) Nhận hub đang chạy bằng tác vụ Windows; kiểm chứng: test cho "Hub dựng tay từ trước" xanh với tác vụ giả (`tests/faketasks.ps1`), gồm đường quay lại
-- [ ] 3.7 (bộ cài đã dựng thật; còn chạy trên GitHub Actions và thử tay UAC) **Chặn phát hành:** trước khi có bước tường lửa này, máy chủ đã nghe ở `0.0.0.0`. Bộ cài Windows: NSIS cho riêng người dùng, WebView2 ngoại tuyến, `--firewall`, gỡ; kiểm chứng: test cho "Hỏi quyền ít nhất và giải thích trước" và "Gỡ được" xanh
-- [ ] 3.8 (cấu hình xong; chờ chạy trên Mac của GitHub Actions) `.dmg` ký ad-hoc, `NSLocalNetworkUsageDescription`, "Chuẩn bị gỡ"; kiểm chứng: `codesign --verify --deep --strict` đạt trước và sau lần chạy đầu
-- [ ] 3.9 (xong trên Windows; Mac mới kiểm kiểu, chờ GitHub Actions) Nút "Biến máy này thành máy chủ" ở "Máy này", hộp xác nhận nêu ngày của bản sao và thứ không mang theo được, khay báo khi máy chủ đã đổi (cần 2.10); kiểm chứng: ba hồ sơ `--headless` trên một máy, giết máy chủ, thay, máy thứ ba tự nối sang
+- [ ] 3.7 (bộ cài dựng, cài, mở cửa sổ, cài đè và gỡ xanh trên GitHub Actions 2026-12-28; còn thử tay UAC) **Chặn phát hành:** trước khi có bước tường lửa này, máy chủ đã nghe ở `0.0.0.0`. Bộ cài Windows: NSIS cho riêng người dùng, WebView2 ngoại tuyến, `--firewall`, gỡ; kiểm chứng: test cho "Hỏi quyền ít nhất và giải thích trước" và "Gỡ được" xanh
+- [x] 3.8 (xong trên Mac của GitHub Actions 2026-12-28) `.dmg` ký ad-hoc, `NSLocalNetworkUsageDescription`, "Chuẩn bị gỡ"; kiểm chứng: `codesign --verify --deep --strict` đạt trước và sau lần chạy đầu
+- [x] 3.9 (xong trên Windows và Mac của GitHub Actions 2026-12-28) Nút "Biến máy này thành máy chủ" ở "Máy này", hộp xác nhận nêu ngày của bản sao và thứ không mang theo được, khay báo khi máy chủ đã đổi (cần 2.10); kiểm chứng: ba hồ sơ `--headless` trên một máy, giết máy chủ, thay, máy thứ ba tự nối sang
 
 ## 4. Giao diện và tài liệu
 
@@ -46,7 +46,7 @@ Task nào thêm đường dẫn API thì sửa luôn `docs/API.md`, `docs/openap
 
 ## 5. Kiểm và phát hành
 
-- [ ] 5.1 (đã viết, chưa chạy lần nào) Workflow `desktop.yml` trên `windows-2025` và `macos-15`: build, cài (`/S`; chép `.app` từ DMG), chạy `--headless`, gọi `/v1/models`, ghép một worker, giết vỏ, cài đè, gỡ, so lại cấu hình từng byte, phủ "Một file cài cho mỗi hệ máy". Action ghim theo SHA, quyền mặc định chỉ đọc, `cargo build --locked`; kiểm chứng: xanh trên cả hai
+- [x] 5.1 (xanh trên cả hai 2026-12-28) Workflow `desktop.yml` trên `windows-2025` và `macos-15`: build, cài (`/S`; chép `.app` từ DMG), chạy `--headless`, gọi `/v1/models`, ghép một worker, giết vỏ, cài đè, gỡ, so lại cấu hình từng byte, phủ "Một file cài cho mỗi hệ máy". Action ghim theo SHA, quyền mặc định chỉ đọc, `cargo build --locked`; kiểm chứng: xanh trên cả hai
 - [x] 5.2 Nhờ `security-reviewer` xem phần Rust, `hub/tools.py`, `hub/hostinit.py`, `bundle()` và phần quyền trong router; kiểm chứng: không còn lỗi mức CRITICAL hoặc HIGH **Xong 28/12/2026: hai lỗi nặng và sáu lỗi nhẹ hơn; bảy lỗi đã sửa kèm test, một ghi thành giới hạn đã biết (chép ổ đĩa máy chủ)**
 - [ ] 5.3 Thử tay trên Windows thật, máy chưa có VC++ và tài khoản thường: SmartScreen, UAC đồng ý và từ chối, đăng nhập lại trong 60 giây, "Nhẹ khi không dùng"; kiểm chứng: có số đo và ảnh. Riêng mức bộ nhớ và CPU không đạt thì ghi lại, không chặn phát hành
 - [ ] 5.4 Cài lên máy chủ đang dùng thật, sau khi người dùng đồng ý; kiểm chứng: các máy, model và phần mềm cũ chạy như trước

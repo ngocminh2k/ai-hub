@@ -165,7 +165,7 @@ App gọi `POST {d3Url}/v1/systemone` như cũ; `gateway/d3_gateway.py` (router 
 
 `GET /health` trả bảng registry (machine, capability, state, age, vram_total_mb, vram_free_mb, device) để xem máy nào đang phục vụ gì.
 
-**(b) Quy tắc đi ra ngoài**: hub chỉ LAN, không bao giờ gọi ra internet. Quyết định fallback sang model cloud ("jev") nằm trong app (`core.decision_routes`: `data_residency` = `local_only_pii` hay `public_cloud_ok`). Gateway chỉ trả lỗi khi D3 không dùng được: 503 (không có worker d3 / hub không tới được / quá 30 s không heartbeat, trả ngay, không chờ), 504 (quá `AI_GATEWAY_TIMEOUT`, mặc định 900 s), 422 (D3 từ chối, kèm lý do), 401 (sai key). App tự chuyển 503/504 sang cloud theo luật của nó.
+**(b) Quy tắc đi ra ngoài**: hub chỉ nghe trong LAN và Tailscale. Hub chỉ tự gọi ra Internet khi cài model (Hugging Face, GitHub cho llama.cpp), khi tải công cụ đi kèm (GitHub), khi ứng dụng hỏi có bản mới không (`release.json` trên GitHub), và khi bạn bật Google Flow. D3 không bao giờ tự chuyển ra ngoài. Quyết định fallback sang model cloud ("jev") nằm trong app (`core.decision_routes`: `data_residency` = `local_only_pii` hay `public_cloud_ok`). Gateway chỉ trả lỗi khi D3 không dùng được: 503 (không có worker d3 / hub không tới được / quá 30 s không heartbeat, trả ngay, không chờ), 504 (quá `AI_GATEWAY_TIMEOUT`, mặc định 900 s), 422 (D3 từ chối, kèm lý do), 401 (sai key). App tự chuyển 503/504 sang cloud theo luật của nó.
 
 **(c) Trỏ app vào gateway**: đặt setting `d3Url` của app = `http://127.0.0.1:8131`. Ảnh/video quá ~12 MB tự đi qua Object Store `AIFILES` và được xoá sau job.
 

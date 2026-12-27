@@ -26,12 +26,12 @@ Kế hoạch nằm ở `KE-HOACH.md`, spec và danh sách việc ở `openspec/c
 
 ## Đang dở
 
-- GitHub Actions trên Mac (`5ada93f`): bộ Python xanh hết (1733 test). Ứng dụng: lần chạy đủ gần nhất còn 1 test hỏng (409 khi mời hai máy liên tiếp), đã sửa ở `a5062cf`, chờ GitHub có máy Mac để chạy lại.
-- GitHub Actions trên Windows (`5ada93f`): ứng dụng, bộ cài, mở cửa sổ đều xanh. Test cửa sổ phải chạy bằng quyền người dùng thường, `hidden.py` lo việc đó.
+- GitHub Actions xanh hết trên Windows và Mac (`f89e831`), gồm cài, ghép máy và gỡ bằng bộ cài thật.
+- Đang làm: ảnh cho README; cài một model nhỏ rồi chat trên máy của GitHub (Đ2 6.2).
 
 ## Làm tiếp theo thứ tự
 
-1. Xem kết quả ứng dụng trên Mac.
+1. Đưa các bản sửa sau `42e0709` lên hub thật ở lần cập nhật tới (chuyển máy chủ, mời máy trên Mac).
 2. Bộ cài Windows dựng từ `5ada93f`, có Flow, SHA-256 `9bd693d3…f282b`: chờ thử trên máy khác.
 3. Thử tay bộ cài trên một máy Windows khác: UAC đồng ý và từ chối, SmartScreen, máy chưa có WebView2, nâng cấp, gỡ, nhận hub đang chạy bằng tác vụ thật.
 4. Ảnh chụp cho README, đo trên hai máy (Đ2 4.5), nối lại máy thứ hai để nó chạy bản mới.

@@ -47,7 +47,7 @@ Task nào thêm đường dẫn API thì sửa luôn `docs/API.md`, `docs/openap
 - [ ] 6.2 Thêm vào `desktop.yml`: cài một GGUF dưới 200 MB rồi chat, chạy bằng CPU trên cả Windows và macOS (máy của GitHub không chứng minh được GPU); kiểm chứng: workflow xanh
 - [ ] 6.3 Chạy *bài thử người lạ* trên máy có GPU thật và chưa có VC++, thêm một máy thứ hai để kiểm tự chọn và khoá máy; kiểm chứng: đủ bốn bước, không gõ lệnh nào, có ảnh chụp từng bước
 - [ ] 6.4 Cài một GGUF trên Mac thật và gọi từ Windows; kiểm chứng: chạy bằng GPU của Mac. Chưa có Mac thì ghi rõ là chưa kiểm, không chặn bản Windows
-- [ ] 6.5 `README.md`: sửa câu "hub không bao giờ gọi ra internet" (nay có gọi Hugging Face và GitHub khi cài), nêu giới hạn an toàn; kiểm chứng: không còn câu nào trái với code
+- [x] 6.5 `README.md`: sửa câu "hub không bao giờ gọi ra internet" (nay có gọi Hugging Face và GitHub khi cài), nêu giới hạn an toàn; kiểm chứng: không còn câu nào trái với code
 
 ## 7. Năm model nhạc (không chặn phát hành 1)
 
