@@ -4,6 +4,7 @@ import { $, button, clock, el, keyOf, icon, labels, paint, shelf, since, svg, to
 import { mountDialog } from "./dialog.js";
 import { mountInstall, progressText } from "./install.js";
 import { mountOverview } from "./overview.js";
+import { mountServices } from "./services.js";
 import { mountTry } from "./try.js";
 
 const STORE = "aihub.key";
@@ -12,7 +13,7 @@ const BUSY_MS = 3000; // while something runs or waits
 const INSTALL_MS = 2000; // while a model is on its way to a machine
 const MANY = 8; // from this many models on they can be searched
 const SILENT_S = 30;
-const VIEWS = ["tong-quan", "model", "dung-thu"];
+const VIEWS = ["tong-quan", "model", "dich-vu", "dung-thu"];
 const KINDS = {
   chat: "Chat", image: "Tạo ảnh", video: "Tạo video", stt: "Chép lời", tts: "Đọc thành tiếng",
   embedding: "Embedding", decision: "Quyết định", local: "Nhạc",
@@ -26,13 +27,16 @@ const SOURCES = {
   "9router": ["9router", "Model chat, ảnh và chép lời của nhiều nhà cung cấp", "Mở lại 9router trên máy chủ."],
   "muse-studio": ["Muse và Flow", "Tạo ảnh và video", "Mở lại Muse trên máy chủ."],
 };
-// The router remembers the Flow list.
-const DELAY = "Thay đổi có thể mất tới 5 phút mới hiện ở đây.";
+const FLOW = "Mở mục Dịch vụ, mỗi tài khoản có ghi việc cần làm.";
 const REASONS = {
   proxy_failed: ["Proxy hỏng, các tài khoản đã bị tắt.", "Mở trang Muse và Flow trên máy chủ, sửa proxy rồi bật lại tài khoản."],
   no_account: ["Không có tài khoản nào đang bật.", "Mở trang Muse và Flow trên máy chủ, thêm hoặc bật một tài khoản."],
-  no_profile: ["Chưa chọn tài khoản Flow.", `Mở trang Muse và Flow trên máy chủ và chọn tài khoản Flow. ${DELAY}`],
-  bridge_down: ["Bộ trợ Flow trên máy chủ không trả lời.", `Khởi động lại bộ trợ Flow trên máy chủ. ${DELAY}`],
+  no_profile: ["Chưa chọn tài khoản Flow.", "Mở mục Dịch vụ để chọn. Dùng bản Flow tự cài thì chọn trên trang của nó, có thể mất 5 phút mới hiện ở đây."],
+  bridge_down: ["Flow trên máy chủ không trả lời.", "Mở mục Dịch vụ để xem. Dùng bản Flow tự cài thì khởi động lại bộ trợ của nó, có thể mất 5 phút mới hiện ở đây."],
+  not_signed_in: ["Tài khoản Flow chưa đăng nhập Google.", FLOW],
+  no_access: ["Google chưa cho tài khoản này dùng Flow.", FLOW],
+  no_credits: ["Tài khoản Flow hết lượt hoặc hết credit.", FLOW],
+  needs_consent: ["Google đang chờ bạn đồng ý điều khoản của Flow.", FLOW],
   no_heartbeat: ["Máy không còn báo về hub.", "Kiểm tra máy đó đã bật, có mạng và đang mở AI Hub."],
   stopped: ["Model đang tắt trên máy.", "Bật lại model trên máy đó."],
 };
@@ -48,6 +52,7 @@ let modelsFailed = false;
 let tryUi = null;
 let overview = null;
 let install = null;
+let services = null;
 let timer = 0;
 let polling = null;
 let checking = null;
@@ -274,6 +279,10 @@ function labelOf(id, name) {
   return at < 0 ? name || "" : labels(list)[at];
 }
 
+/** The Flow of the hub itself needs no muse-studio: that one then stands for Muse alone. */
+const sourceList = () => Object.entries(SOURCES).map(([id, [name, ...rest]]) =>
+  [id, [id === "muse-studio" && sources[id] === "offline" && models.some((m) => m.id.startsWith("flow-")) ? "Muse" : name, ...rest]]);
+
 // ---- the state in one sentence ----
 
 const reasonCodes = (model) => [...new Set(model.reason ? [model.reason] : (model.machines || []).map((m) => m.reason).filter(Boolean))];
@@ -305,7 +314,7 @@ function attention(list) {
       else add(`${m.id} không dùng được`, reasonText(m), nextStep(reasonCodes(m)));
     }
   }
-  for (const [id, [name, what, todo]] of Object.entries(SOURCES))
+  for (const [id, [name, what, todo]] of sourceList())
     if (sources[id] === "offline" && !notInstalled.includes(id)) add(`${name} không trả lời`, `${what} tạm thời chưa dùng được.`, todo);
   const groups = new Map();
   for (const m of models) {
@@ -372,7 +381,7 @@ function renderModels() {
   const here = [...found.filter((m) => lan(m) && !all.some((x) => x.name === m.id)), ...own.filter((m) => m.id.toLowerCase().includes(q))].sort((a, b) => a.id.localeCompare(b.id));
   const cloud = found.filter((m) => !lan(m));
   const kinds = [...new Set([...Object.keys(KINDS), ...cloud.map((m) => m.kind)])].filter((k) => cloud.some((m) => m.kind === k));
-  const down = Object.keys(SOURCES).filter((id) => notInstalled.includes(id) || sources[id] === "offline");
+  const down = sourceList().filter(([id]) => notInstalled.includes(id) || sources[id] === "offline");
   const none = Boolean(modelsAt) && !models.length && !all.length;
   const lost = modelsFailed || state.installsLost;
   $("find").hidden = models.length < MANY && !q;
@@ -394,9 +403,8 @@ function renderModels() {
         }, el("summary", { dataset: { f: `kind ${kind}` } }, el("span", { class: `tag ${tone(kind)}` }), KINDS[kind] || kind, el("small", null, `${list.length} model`)),
         el("ul", { class: "list" }, list.map(modelRow)));
       }),
-      !q && down.length > 0 && el("ul", { class: "list" }, down.map((id) => {
+      !q && down.length > 0 && el("ul", { class: "list" }, down.map(([id, [name, what, todo]]) => {
         const never = notInstalled.includes(id);
-        const [name, what, todo] = SOURCES[id];
         return el("li", null, el("div", { class: "grow" }, el("h3", null, name), el("small", { class: "soft" }, never ? what : `${what}. ${todo}`)),
           el("small", { class: never ? "soft" : "bad" }, never ? "Chưa cài" : "Không trả lời"));
       }))),
@@ -427,6 +435,7 @@ function show(moved) {
     scrollTo(0, 0);
     [...$(`view-${view}`).querySelectorAll("h1")].find((h) => h.checkVisibility())?.focus({ preventScroll: true });
   }
+  services?.shown(view === "dich-vu");
   if (wantSource) {
     wantSource = false;
     if (view === "model") $("source").focus();
@@ -461,6 +470,7 @@ function logout(message = "", byUser = false) {
   tryUi = null;
   overview?.stop();
   install?.stop();
+  services?.stop();
   models = [];
   sources = {};
   notInstalled = [];
@@ -468,7 +478,7 @@ function logout(message = "", byUser = false) {
   modelsFailed = false;
   asked.clear();
   Object.assign(state, fresh());
-  for (const id of ["headline", "machines", "queue", "reach", "use", "models", "place", "installing", "recipes", "dung-thu", "checked", "announce"]) {
+  for (const id of ["headline", "machines", "queue", "reach", "use", "models", "place", "installing", "recipes", "services", "services-lead", "dung-thu", "checked", "announce"]) {
     wipe($(id));
     delete $(id).dataset.said;
   }
@@ -497,10 +507,12 @@ function enter(candidate) {
       render();
     },
   });
+  services ||= mountServices({ ...common, recheck, toTry: (id) => { tryUi.select(id); location.hash = "dung-thu"; } });
   const root = el("div");
   $("dung-thu").replaceChildren(root);
   tryUi = mountTry(root, {
-    api, el, reasonText,
+    api, el,
+    reasonText: (m) => [reasonText(m), m.id.startsWith("flow-") && nextStep(reasonCodes(m))].filter(Boolean).join(" "),
     asleep: (m, sure) => { // the machines of a model that is out of reach; sure: the hub said so just now
       const home = state.installs?.models.find((x) => x.name === m.id)?.machine;
       const homes = home && !home.online ? [labelOf(home.id, home.name)]

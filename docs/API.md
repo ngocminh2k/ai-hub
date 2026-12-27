@@ -151,10 +151,12 @@ curl -H "Authorization: Bearer $KEY" http://ai-hub.local:8131/v1/models
 | `proxy_failed` | Tài khoản Muse bị tắt vì proxy không qua được kiểm tra |
 | `no_account` | Không có tài khoản Muse nào đang bật |
 | `no_profile` | Chưa chọn tài khoản Flow |
-| `bridge_down` | Không hỏi được danh sách tài khoản Flow: cầu nối Flow trên máy chủ không trả lời |
+| `bridge_down` | Không hỏi được danh sách tài khoản Flow: ego lite hoặc cầu nối Flow trên máy chủ chưa cài hay không trả lời |
+| `not_signed_in`, `no_access` | Không tài khoản Flow nào đã chọn đăng nhập được, hoặc không có quyền dùng Flow (mục 3.7) |
 | `no_heartbeat` | Máy có model đã ngừng báo về hub |
 | `stopped` | Máy vẫn báo về hub nhưng model không chạy |
 
+- `profiles`: chỉ có ở `flow-*` khi hub tự làm (mục 3.7), là tên các tài khoản Flow gửi được trong trường `profile`.
 - `sources`: nguồn nào `offline` thì model của nguồn đó không có trong `data`.
 - `not_installed`: nguồn (`9router`, `muse-studio`) chưa bao giờ trả lời hub này. Coi là chưa cài, không phải lỗi. Đã từng trả lời rồi ngừng thì chỉ là `offline`.
 - Lần đầu sau 5 phút không ai hỏi có thể mất tới 25 giây; bình thường khoảng 1 giây.
@@ -305,6 +307,46 @@ Trả 202 cùng đối tượng model. `GET /v1/admin/models` cho biết tiến 
 | 502 | `hf_unreachable`, `hf_rate_limited` |
 | 503 | `hub_unreachable` |
 
+### 3.7 Google Flow của hub
+
+Hub tự tạo ảnh và video bằng tài khoản Google Flow của chủ hub, chỉ cần thêm trình duyệt ego lite. Mặc định tắt: khi đó `flow-*` được chuyển tới `muse-studio` nếu có. Bật thì `flow-image` và `flow-video` do hub làm, cách gọi giữ nguyên (mục 5 và 6). Hiện chỉ chạy khi máy chủ là Windows.
+
+| Việc | Gọi |
+|---|---|
+| Xem trạng thái | `GET /v1/admin/services` |
+| Bật, thử lại, tắt | `POST /v1/admin/services/{name}` với `{"enabled":true,"accept_third_party":true}` hoặc `{"enabled":false}`; `name` là `flow`. Trả 202 |
+| Chọn tài khoản cho hub dùng (danh sách gửi lên thay danh sách cũ) | `PUT /v1/admin/services/flow/profiles` với `{"ids":["1"]}`. Trả 200 |
+| Kiểm một tài khoản: mở trang Flow rồi đóng, không tạo gì, mất tới 2 phút | `POST /v1/admin/services/flow/check` với `{"id":"1"}`. Trả 200 khi kiểm xong |
+
+Mỗi tài khoản Flow là một profile trong ego lite, nên trong JSON nó nằm ở `profiles`. `GET` trả `{"services":[...]}`; ba đường còn lại trả thẳng đối tượng dịch vụ:
+
+```json
+{"services":[{"name":"flow","title":"Google Flow","state":"needs_action","step":null,"steps":null,"error":null,
+  "version":"0.1.0","update":null,"admin_url":null,
+  "todo":[{"id":"ego","title":"Cài ego lite","help":"...","done":true},
+          {"id":"profile","title":"Tạo tài khoản trong ego lite","help":"...","done":true},
+          {"id":"selected","title":"Chọn tài khoản cho hub dùng","help":"...","done":true},
+          {"id":"signed_in","title":"Đăng nhập Google Flow","help":"...","done":null}],
+  "profiles":[{"id":"1","name":"flow_01","selected":true,"missing":false,"status":null,"message":null,"checked_at":null}],
+  "third_party":{"name":"ego lite","maker":"Citro Labs","url":"https://lite.ego.app/","installed":true,"can_install":true}}]}
+```
+
+- `state`: `off`, `installing`, `needs_action` (còn việc phải làm tay, xem `todo`), `running`, `failed`, `unsupported`.
+- `step` và `steps` là số, chỉ có khi `installing`: bước 1 cài ego lite, bước 2 mở ego lite và đọc danh sách tài khoản. Máy đã có ego lite thì bắt đầu từ bước 2.
+- `error` chỉ có khi `failed`: `{"code","message"}`, `code` là `install_failed`, `ego_not_opened` hoặc `ego_no_answer`. Gửi lại lệnh bật để thử lại.
+- `todo` xếp theo thứ tự phải làm. `done` là `null` khi chưa biết, ví dụ chưa kiểm tài khoản nào.
+- `profiles[].status`: `null` (chưa biết), `ok`, `not_signed_in`, `no_access`, `no_credits`, `needs_consent`, `error`; lấy từ lần kiểm hoặc lần tạo gần nhất, `checked_at` là giây Unix. `missing: true` là tài khoản đã chọn nhưng không còn trong ego lite. ego lite đang đóng thì đây là danh sách đọc được lần cuối.
+- ego lite là phần mềm của Citro Labs, hub không ghim được mã băm. Hub chỉ cài nó (bằng winget) khi có `accept_third_party: true`. `can_install: false` là máy không có winget: tải ở `url` rồi tự cài.
+- **Việc chủ hub phải tự làm trên máy chủ:** tạo một profile trong ego lite, đăng nhập Google Flow trong profile đó, và đồng ý điều khoản tải file của Google (mục 6). Hub không hỏi và không lưu mật khẩu Google.
+- Google có thể hạn chế tài khoản dùng tự động.
+
+| Mã | `reason` |
+|---|---|
+| 404 | `no_such_service` |
+| 409 | `needs_consent` (cần `accept_third_party`), `unsupported`, `busy` (đang cài, đang tạo hoặc có việc chờ, chưa kiểm được) |
+| 422 | `bad_request`, `unknown_profile` |
+| 503 | `bridge_down` (chưa cài ego lite) |
+
 ## 4. Chat
 
 Model `kind: chat`. Ba dạng gọi, chọn dạng mà phần mềm của bạn đã có sẵn:
@@ -434,7 +476,7 @@ curl -N http://ai-hub.local:8131/v1/chat/completions \
 | Model | Nguồn | Trả về | Ghi chú |
 |---|---|---|---|
 | `muse-image` | Meta AI | link | Nhận ảnh mẫu. Bận thì xếp hàng |
-| `flow-image` | Google Flow | link | Nhận ảnh mẫu. Mỗi lúc một việc, bận thì trả 429 ngay |
+| `flow-image` | Google Flow | link | Nhận ảnh mẫu. Mỗi lúc một việc, bận thì chờ tới lượt trong hạn `timeout` |
 | `cx/gpt-image-2` và các model `cx/...image...` | ChatGPT của chủ hub | base64 | JSON to (khoảng 8 MB cho một ảnh) |
 
 ```bash
@@ -466,7 +508,18 @@ Mở `data[0].url` là có ảnh (không cần key). Với `cx/*`, ảnh nằm t
 - `n` không có tác dụng: mỗi yêu cầu một ảnh.
 - Dùng `images` (danh sách) cho ảnh mẫu. Gửi danh sách trong trường `image` thì bị bỏ qua mà không báo lỗi.
 - Tài khoản Flow có số lượt ảnh giới hạn mỗi ngày. Hết lượt thì `auto` chuyển sang tài khoản đã chọn kế tiếp; hết cả thì trả 402 kèm lời của Flow, gồm cả lúc có lượt lại.
-- Link của chính hub không dùng làm ảnh mẫu được. Tải ảnh về rồi gửi lại bằng data URL.
+- Khi hub tự làm Flow (mục 3.7), file mẫu của `flow-*` là data URL, base64, hoặc link `/v1/media/flow-...` của chính hub. Link khác trả 422 `remote_media_not_allowed`: hub không tải hộ địa chỉ người khác đưa. Muse vẫn nhận link công khai.
+- Các link khác của hub không dùng làm ảnh mẫu được. Tải ảnh về rồi gửi lại bằng data URL.
+- Flow đang bận thì yêu cầu chờ tới lượt. Hết `timeout` mà chưa tới lượt thì trả 429 `busy`; đã có 10 việc chờ thì trả 429 `queue_full`. Cả hai chưa tạo gì, gửi lại được. Tới lượt rồi mới tính `timeout` cho việc tạo, nên hãy đặt hạn chờ của phần mềm gấp đôi `timeout` cộng 2 phút. Ngắt kết nối khi đang chờ là bỏ lượt.
+- Lỗi của Flow do hub làm có `reason`, cho biết gửi lại có an toàn không (tác vụ video hỏng cũng có `reason` này):
+
+| `reason` | Đã tạo gì chưa |
+|---|---|
+| `busy`, `queue_full`, `flow_off`, `bridge_down`, `no_profile`, `not_signed_in`, `no_access`, `needs_consent`, `no_credits` | Chưa tạo gì |
+| `not_started` | Hết giờ (504) hoặc hỏng (502) trước khi bấm tạo: chưa tạo gì, gửi lại được |
+| `declined` | Flow từ chối: sửa `prompt` rồi gửi lại |
+| `timeout`, `error`, `failed`, `interrupted` | Có thể đã tạo và đã tính credit: xem trong Google Flow trước khi gửi lại |
+
 - Có ảnh mẫu thì Muse được yêu cầu xoá hết chữ và logo trong kết quả.
 
 ### 5.1 Tạo ảnh không phải chờ (chỉ Muse)
@@ -538,13 +591,14 @@ Hỏi lại mỗi 10 giây: `GET /v1/videos/{id}`. Khi `status` là `completed`,
 - `edit` và `extend` trên Flow trả video 720p dù gửi `resolution` là `360p`. Video của `extend` gồm cả đoạn gốc và đoạn nối thêm.
 - Video gửi cho Flow để sửa: Google giới hạn đoạn sửa 10 giây (15 giây với gói AI Plus, Pro, Ultra), và video dài hơn 30 giây phải cắt trước.
 - Lỗi 503 nhắc tới "I agree": tài khoản Flow đó chưa đồng ý điều khoản tải file của Google. Chủ hub mở Flow bằng tài khoản đó, thêm một ảnh rồi một video bất kỳ, bảng hỏi hiện ra thì bấm "I agree, do not show again". Mỗi tài khoản làm một lần.
-- Flow chỉ làm một việc mỗi lúc và không xếp hàng: nếu đang bận, tác vụ chuyển sang `failed` với `a Flow generation is already running`. Chờ rồi gửi lại.
+- Flow chỉ làm một việc mỗi lúc. Khi hub tự làm (mục 3.7), tác vụ chờ tới lượt ở `queued`; hết `timeout` mà chưa tới lượt thì `failed` với `reason` là `busy`, chưa tạo gì. Đã có 10 việc chờ thì trả 429 `queue_full`. Khi `flow-*` còn do `muse-studio` làm: đang bận là `failed` ngay với `a Flow generation is already running`.
+- Tác vụ Flow do hub làm có `id` dạng `flow-<32 ký tự hex>`; khi `failed` có thêm `reason`. `interrupted` là hub khởi động lại giữa chừng: video có thể đã được tạo và tính credit, hãy xem trong Google Flow trước khi gửi lại.
 - Không có cách huỷ tác vụ.
 
 ### 6.1 Link ảnh và video
 
 - Link có dạng `http://ai-hub.local:8131/v1/media/{name}`, dùng đúng địa chỉ mà phần mềm của bạn đã gọi. Ai trong mạng có link đều mở được, không cần key.
-- File bị xoá sau 3 ngày. Muốn giữ thì tải về.
+- File của Muse bị xoá sau 3 ngày. Muốn giữ thì tải về. File `flow-...` do hub tạo thì không tự xoá.
 - Hỗ trợ `Range` để tua video.
 
 ## 7. Chép lời từ âm thanh
@@ -848,7 +902,7 @@ Hầu hết lỗi có dạng:
 {"error":{"message":"bad or missing router key: see GET /docs","type":"router_error","code":401}}
 ```
 
-`type` là `router_error` nghĩa là hub tự trả lời. Giá trị khác là lỗi của dịch vụ phía sau, được chuyển nguyên văn. Riêng `/v1/systemone` và `/health` trả `{"error":"<chuỗi>"}`. Lỗi của `/v1/machines`, `/v1/admin/...`, của model trong LAN (mục 4.6) và lỗi 403 có thêm `reason` (mã ngắn) và `details`.
+`type` là `router_error` nghĩa là hub tự trả lời. Giá trị khác là lỗi của dịch vụ phía sau, được chuyển nguyên văn. Riêng `/v1/systemone` và `/health` trả `{"error":"<chuỗi>"}`. Lỗi của `/v1/machines`, `/v1/admin/...`, của model trong LAN (mục 4.6), của Flow do hub làm và lỗi 403 có thêm `reason` (mã ngắn) và `details`.
 
 | Mã | Thường là do | Việc nên làm |
 |---|---|---|
@@ -886,7 +940,8 @@ Lỗi giữa chừng khi stream vẫn là HTTP 200: kết nối đóng mà chưa
 | Chờ tới lượt của model chat, embedding trong LAN | 60 giây |
 | Thời gian chờ một câu trả lời | 900 giây |
 | Giữ file gửi lên và kết quả job | 24 giờ |
-| Giữ ảnh và video đã tạo | 3 ngày |
+| Việc Flow đang chờ, của mọi chương trình | 10 |
+| Giữ ảnh và video đã tạo | 3 ngày với Muse; không tự xoá với Flow do hub làm |
 
 Thời gian chờ nên đặt trong phần mềm của bạn: chat 120 giây, tạo ảnh 600 giây, chép lời 300 giây, D3 300 giây (lần đầu phải khởi động model). Video và job nhạc trả lời ngay, nên chỉ cần 30 giây cho mỗi lần hỏi.
 

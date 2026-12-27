@@ -15,7 +15,7 @@ Bản đầu: 2.2, phần Flow của 2.4, 3.1, 3.2 và 4.1. Phần 9router (1.2,
 ## 2. Phần chạy
 
 - [ ] 2.1 `services.json`, `hub/services.py` và phần chạy dịch vụ của vỏ Rust: tải, cài, trạng thái, nhận bản đang có, cập nhật và quay lại; kiểm chứng: test cho "Không đụng bản người dùng đang có", "Chỉ cài thứ đã ghim", "Tắt và cập nhật không mất dữ liệu" xanh
-- [ ] 2.2 `services/flow/bridge.py`, `gateway/flow.py`: ảnh, sửa ảnh, video, file kết quả, hàng chờ, chọn profile, cài ego lite; kiểm chứng: test với ego giả cho mọi điểm ở mục 4 và mọi mã lỗi xanh, một ảnh thật đi qua hub
+- [ ] 2.2 `services/flow/bridge.py`, `gateway/flow.py`: ảnh, sửa ảnh, video, file kết quả, hàng chờ, chọn profile, cài ego lite; kiểm chứng: test với ego giả cho mọi điểm ở mục 4 và mọi mã lỗi xanh, một ảnh thật đi qua hub. **Code và test xong 2026-12-28; đã đọc và kiểm tài khoản bằng ego lite thật, còn chờ ảnh thật qua hub**
 - [ ] 2.3 9router; kiểm chứng: test cho "Bật 9router" và "Dịch vụ chỉ nghe trên máy chủ" xanh
 - [ ] 2.4 Đường dẫn `/v1/admin/services…` theo mục 8, gửi key của 9router; kiểm chứng: test cho "Một công tắc để có dịch vụ" và mọi `reason` trong mục 8 xanh, toàn bộ test router cũ vẫn xanh
 
@@ -23,7 +23,7 @@ Bản đầu: 2.2, phần Flow của 2.4, 3.1, 3.2 và 4.1. Phần 9router (1.2,
 
 ## 3. Trang và tài liệu
 
-- [ ] 3.1 Mục "Dịch vụ": công tắc, tiến độ, danh sách việc phải làm tay; kiểm chứng: test trình duyệt cho "Dẫn từng bước cho việc phải làm tay" xanh
+- [x] 3.1 Mục "Dịch vụ": công tắc, tiến độ, danh sách việc phải làm tay; kiểm chứng: test trình duyệt cho "Dẫn từng bước cho việc phải làm tay" xanh (bản đầu: Flow)
 - [ ] 3.2 `README.md` và `docs/`: bỏ câu "phải tự cài"; kiểm chứng: `tests/test_docs.py` xanh
 
 ## 4. Kiểm và phát hành

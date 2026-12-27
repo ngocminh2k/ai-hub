@@ -22,6 +22,7 @@ const FEW = 4; // up to this many models are buttons, more are a list
 const ENDS = { // reason của một job hỏng không phải do model
   cancelled: "Việc này đã được huỷ.", expired: "Việc này quá hạn chờ nên không chạy.",
   machine_lost: "Máy chạy việc này mất liên lạc ba lần. Gửi lại nếu vẫn cần.", lost: "Hub để mất việc này. Hãy gửi lại.",
+  interrupted: "Hub khởi động lại giữa chừng. Video có thể vẫn đã được tạo và đã mất credit: xem trong Google Flow trước khi gửi lại.",
 };
 const TITLE = { image: "Ảnh", video: "Video", music: "Phân tích nhạc", stt: "Chép lời", decision: "D3" };
 
@@ -83,12 +84,37 @@ const CALLS = { // reason của một lần gọi model của hub không thành
   hub_unreachable: "Hub đang mất kết nối. Thử lại sau ít giây.",
 };
 
+const FLOW = { // reason của Google Flow trong hub -> [câu, lời của Flow có giúp thêm gì không]
+  busy: ["Flow bận suốt thời gian chờ nên chưa tạo gì. Gửi lại sau ít phút."],
+  queue_full: ["Đã có quá nhiều việc chờ Flow nên chưa tạo gì. Gửi lại sau ít phút."],
+  no_profile: ["Chưa chọn tài khoản Flow nên chưa tạo gì. Mở mục Dịch vụ để chọn."],
+  not_signed_in: ["Tài khoản Flow chưa đăng nhập Google nên chưa tạo gì. Mở mục Dịch vụ để xem việc cần làm."],
+  no_access: ["Google chưa cho tài khoản này dùng Flow nên chưa tạo gì. Mở mục Dịch vụ để chọn tài khoản khác."],
+  needs_consent: ["Google đang chờ bạn đồng ý điều khoản của Flow nên chưa tạo gì. Mở mục Dịch vụ để xem việc cần làm."],
+  no_credits: ["Tài khoản Flow hết lượt hoặc hết credit. Mở mục Dịch vụ để chọn thêm tài khoản."],
+  bridge_down: ["ego lite trên máy chủ không mở được nên chưa tạo gì. Mở mục Dịch vụ để xem."],
+  flow_off: ["Google Flow đã bị tắt nên chưa tạo gì. Bật lại ở mục Dịch vụ."],
+  declined: ["Flow không nhận yêu cầu này. Sửa mô tả rồi gửi lại.", true],
+  failed: ["Flow báo tạo không thành công. Xem credit trong Google Flow trước khi gửi lại.", true],
+  not_started: ["Flow dừng trước khi bấm tạo nên chưa tạo gì, gửi lại được.", true],
+  timeout: ["Hết giờ chờ Flow. Có thể vẫn đã tạo và đã mất credit: xem trong Google Flow trước khi gửi lại.", true],
+  error: ["Flow hỏng giữa chừng. Có thể vẫn đã tạo và đã mất credit: xem trong Google Flow trước khi gửi lại.", true],
+};
+
+/** Câu cho một lần Flow của hub không thành; "" khi hub không nêu lý do đã biết (bản Flow tự cài). */
+export function flowText(reason, message) {
+  if (!Object.hasOwn(FLOW, reason)) return "";
+  const [text, tell] = FLOW[reason];
+  return tell && message ? `${text} Hub ghi lại: ${message}` : text;
+}
+
 /** asleep: câu nêu máy giữ model, dùng khi máy đó không trả lời. */
-export function errorText(status, raw, retryAfter, asleep) {
+export function errorText(status, raw, retryAfter, asleep, flow) {
   let message = "";
   try {
     const body = JSON.parse(raw);
     const reason = body?.error?.reason;
+    if (flow && flowText(reason)) return flowText(reason, errorMessage(body));
     if (reason === "model_offline" && asleep) return asleep;
     if (Object.hasOwn(CALLS, reason)) return CALLS[reason] + (/[.]$/.test(CALLS[reason]) ? "" : `, thử lại sau ${retryAfter || 10} giây.`);
     message = errorMessage(body);
@@ -497,6 +523,7 @@ export function mountTry(root, ctx) {
         const text = required(prompt, "Hãy mô tả ảnh cần tạo.");
         const { path, body } = imageRequest(model, text, ratio.value);
         const card = newCard("image", model, text);
+        if (model.startsWith("flow-")) card.say("Đang chờ tới lượt hoặc đang tạo trên Google Flow…");
         locked(panel, () => path === "/v1/images/tasks"
           ? createTask(card, "image", model, text, path, body)
           : direct(card, path, json(body), (out) => showImage(card, out)));
@@ -665,8 +692,8 @@ export function mountTry(root, ctx) {
     ctx.failed();
   }
 
-  const httpError = async (res, model) =>
-    errorText(res.status, await res.text().catch(() => ""), res.headers.get("Retry-After"), model && ctx.asleep(model, true));
+  const httpError = async (res, model, flow) =>
+    errorText(res.status, await res.text().catch(() => ""), res.headers.get("Retry-After"), model && ctx.asleep(model, true), flow);
 
   const json = (body) => ({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
@@ -675,7 +702,7 @@ export function mountTry(root, ctx) {
     const signal = life.signal;
     try {
       const res = await ctx.api(path, { ...init, signal });
-      if (!res.ok) return void fail(card, await httpError(res));
+      if (!res.ok) return void fail(card, await httpError(res, null, card.model.startsWith("flow-")));
       return await res.json();
     } catch (error) {
       if (!signal.aborted)
@@ -749,7 +776,7 @@ export function mountTry(root, ctx) {
       if (!res.ok && (res.status >= 500 || res.status === 429)) card.say(`${message} Đang hỏi lại…`, true);
       else if (!res.ok || out.status === "failed") {
         forget(entry.id);
-        return fail(card, message || ENDS[out.reason] || `Không thành công: ${errorMessage(out) || "hub không nói lý do"}`);
+        return fail(card, message || (entry.model.startsWith("flow-") && flowText(out.reason, errorMessage(out))) || ENDS[out.reason] || `Không thành công: ${errorMessage(out) || "hub không nói lý do"}`);
       } else if (out.status === "completed") {
         card.done(entry.kind === "music" &&
           `máy ${ctx.machine(out.machine_id, out.machine) || "không rõ"}${typeof out.seconds === "number" ? ` xử lý ${duration(out.seconds * 1000)}` : ""}`);

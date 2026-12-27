@@ -115,3 +115,13 @@ test("saved tasks ignore junk", () => {
   assert.equal(t.readPending('[null,{"id":"a","kind":"video"},{"id":"b","kind":"toString"}]').length, 1);
   assert.equal(t.PENDING, "aihub.pending");
 });
+
+test("Google Flow of the hub: what happened, and whether credit may be gone", () => {
+  const raw = (reason, message = "x") => JSON.stringify({ error: { reason, message } });
+  assert.match(t.errorText(429, raw("busy"), "30", "", true), /chưa tạo gì/);
+  assert.match(t.errorText(504, raw("timeout", "Timed out"), null, "", true), /trước khi gửi lại\. Hub ghi lại: Timed out$/);
+  assert.match(t.errorText(504, raw("not_started", "Timed out"), null, "", true), /chưa tạo gì, gửi lại được\. Hub ghi lại: Timed out$/);
+  assert.match(t.errorText(429, raw("busy"), "30"), /Model đang bận/); // of a model on a machine
+  assert.equal(t.errorText(502, '{"error":{"message":"old"}}', null, "", true), "Lỗi 502: old"); // of a Flow the owner installed
+  assert.equal(t.flowText("toString"), "");
+});

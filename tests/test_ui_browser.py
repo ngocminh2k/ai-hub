@@ -1,13 +1,14 @@
 """hub-web-ui in a real browser, against the real router with faked upstreams and hub.
 The browser part is tests/ui/drive.py, run by the base Python: playwright is not a requirement of the hub.
 It asks this process to read or change the fakes with "?<expression>" lines on its stdout."""
-import glob, json, os, shutil, subprocess, sys, threading
+import base64, glob, json, os, shutil, subprocess, sys, threading
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from fakes import FakeNC, call, free_port
+from test_flow import ego  # noqa: F401 (a fixture)
 from test_router import env, ok  # noqa: F401 (env is a fixture)
 import models_admin
 import router
@@ -204,3 +205,34 @@ def test_with_the_keyboard_only_and_readable(env, fleet):  # noqa: F811
 def test_choosing_a_machine_for_a_model(env, fleet):  # noqa: F811
     """Thiếu VRAM; Thiếu ổ đĩa; Máy đang bận, and all of it with the keyboard and on a phone"""
     drive("choosing", env)
+
+
+def test_google_flow_in_the_services_part(env, fleet):  # noqa: F811
+    """Bật Flow có hỏi trước, việc phải làm tay, chọn và kiểm tài khoản"""
+    drive("services", env)
+
+
+def test_google_flow_from_another_machine(env, fleet):  # noqa: F811
+    drive("services_elsewhere", env)
+
+
+def test_trying_google_flow(env, monkeypatch):  # noqa: F811
+    """Ảnh và video của Flow: không gửi hai lần, hỏi trước khi mất credit"""
+    monkeypatch.setattr(router, "_muse_cache", None)
+    monkeypatch.setattr(models_admin, "handle", nothing_installed)
+    ok(env.nine, "GET", "/v1/models", body={"data": [{"id": "cx/a"}]})
+    ok(env.muse, "GET", "/readyz", body={"status": "ok"})
+    ok(env.muse, "GET", "/v1/models", body={"data": [{"id": "flow-image", "profiles": ["p"]},
+                                                    {"id": "flow-video", "profiles": ["p"]}]})
+    drive("flow_tries", env)
+
+
+def test_google_flow_from_the_switch_to_an_image(env, ego, monkeypatch):  # noqa: F811
+    """The page and the real router together; only ego-browser and winget are fakes."""
+    monkeypatch.setattr(models_admin, "handle", nothing_installed)
+    ego.installed = ego.open = False
+    (ego.folder / "result.png").write_bytes(base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="))
+    drive("flow_whole", env, ego=ego)
+    assert (ego.installs, len(ego.calls("check"))) == (1, 1)
+    assert [(c["PROFILE"], c["KIND"]) for c in ego.calls("make")] == [("2", "image")]

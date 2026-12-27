@@ -7,9 +7,9 @@ Kế hoạch nằm ở `KE-HOACH.md`, spec và danh sách việc ở `openspec/c
 | Nhánh | Nội dung |
 |---|---|
 | `main` | Bản cũ, chưa đổi |
-| `feat/desktop-app` (trên GitHub) | Hàng đợi, mời máy, thay máy chủ |
-| `wip/dung-27-12` (chỉ có trên máy phát triển, **chưa đẩy**) | Như trên, thêm trang mới, cài model, chat, ứng dụng và bộ cài |
-| `live` (chỉ có trên máy phát triển) | Bản hub đang chạy thật: `feat/desktop-app` cộng trang mới |
+| `feat/desktop-app` (trên GitHub) | Bản mới nhất: thêm trang mới, cài model, chat, ứng dụng, bộ cài, Google Flow |
+| `wip/dung-27-12` (chỉ có trên máy phát triển) | Nơi đang làm, đẩy lên `feat/desktop-app` |
+| `live` (chỉ có trên máy phát triển) | Bản hub đang chạy thật: từ 28/12/2026 là `84b6e1d`; bản trước có thẻ `live-truoc-20261228` |
 
 ## Đã xong
 

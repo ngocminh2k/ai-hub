@@ -14,7 +14,8 @@ ROOT = Path(__file__).resolve().parent.parent
 KINDS = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
          ".css": "text/css; charset=utf-8"}
 TYPES = {name: KINDS[Path(name).suffix] for name in (
-    "index.html", "app.js", "app.css", "dialog.js", "install.js", "lib.js", "overview.js", "qr.js", "try.js", "try.css")}
+    "index.html", "app.js", "app.css", "dialog.js", "install.js", "lib.js", "overview.js", "qr.js", "services.js",
+    "try.js", "try.css")}
 PATHS = {("/" if name == "index.html" else f"/ui/{name}"): name for name in TYPES}
 GUARDS = {"content-security-policy": "default-src 'self'; img-src 'self' data: blob:; media-src 'self' data: blob:; "
                                      "object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",

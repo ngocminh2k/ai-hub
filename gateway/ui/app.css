@@ -152,6 +152,26 @@ footer a { display: inline-flex; align-items: center; min-height: 44px; }
 .bar.run i { opacity: .25; }
 .choices { margin-top: 12px; }
 
+/* services */
+#services { margin-top: 34px; }
+.service > .row h2 { margin: 0; }
+.service > p { margin-top: 12px; max-width: 68ch; }
+.switch { appearance: none; flex: none; width: 64px; height: 44px; margin: 0; border: solid #0000; border-width: 5px 2px; border-radius: 22px; cursor: pointer; background: radial-gradient(circle at 17px, var(--bg) 12px, #0000 12.5px), var(--soft); background-clip: padding-box; }
+.switch:checked { background: radial-gradient(circle at calc(100% - 17px), var(--bg) 12px, #0000 12.5px), var(--ok); background-clip: padding-box; }
+.switch:disabled { opacity: .4; cursor: default; }
+.accounts { margin-top: 14px; }
+.accounts .about { padding-left: 41px; }
+.service ol li { flex-wrap: nowrap; }
+.service ol small { flex: none; }
+.service li[aria-current] { align-items: flex-start; }
+.service li .grow > .btn { margin-top: 10px; }
+.service > .after { margin-top: 26px; }
+@media (max-width: 680px) {
+  .accounts .grow { flex-basis: 100%; }
+  .accounts li > .btn { margin-left: 41px; }
+}
+.service li p { margin-top: 2px; max-width: 62ch; }
+
 /* login, dialogs */
 .solo { max-width: 620px; margin: 0 auto; padding: 60px 20px 80px; }
 .solo .brand { padding: 0; margin-bottom: 44px; }
@@ -210,6 +230,6 @@ dialog .code { margin: 18px 0 0; }
   dialog { padding: 24px 20px; }
 }
 @media (prefers-reduced-motion: reduce) { .run { animation: none; background-image: none; } }
-@media (forced-colors: active) { .bl, .case, .tag { border: 1px solid; } nav [aria-current], [aria-pressed="true"] { outline: 2px solid; } }
+@media (forced-colors: active) { .bl, .case, .tag { border: 1px solid; } .switch { appearance: auto; } nav [aria-current], [aria-pressed="true"] { outline: 2px solid; } }
 .say-title { font-size: 16px; margin: 0; letter-spacing: 0; }
 .toast { position: fixed; inset: auto 16px 20px; margin: 0 auto; width: fit-content; max-width: 460px; padding: 14px 20px; border-radius: 14px; background: var(--ink); color: var(--bg); font-weight: 500; box-shadow: 0 8px 30px #0005; z-index: 1; }

@@ -10,7 +10,7 @@ from hub import pairing, tools  # noqa: E402
 
 LOCK = ROOT / "desktop" / "requirements.lock"
 # app\ is what design section 2 lists plus pairing.BUNDLE: without the latter an installed hub cannot invite
-APP = sorted({"hub", "gateway", "adapters", "docs", "join.ps1", "tools.json", *pairing.BUNDLE})
+APP = sorted({"hub", "gateway", "adapters", "docs", "join.ps1", "services", "tools.json", *pairing.BUNDLE})
 DLLS = ("msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll")
 
 

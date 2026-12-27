@@ -1,5 +1,5 @@
 // "Tổng quan" and the two dialogs that belong to it: inviting a machine and changing one.
-import { $, about, button, clock, copyButton, drawRail, el, gb, icon, loginLink, NARROW, paint, rail, reasonOf, since, svg, tone, via } from "./lib.js";
+import { $, about, button, clock, copyButton, drawRail, el, gb, icon, loginLink, LOOPBACK, NARROW, paint, rail, reasonOf, since, svg, tone, via } from "./lib.js";
 import { qr } from "./qr.js";
 
 const MACHINE_ERRORS = {
@@ -21,7 +21,6 @@ const INVITE_ENDS = {
   exhausted: ["Mã đã bị khoá", "Có máy gõ sai mã quá năm lần."],
   cancelled: ["Đã huỷ mã", "Không máy nào vào được bằng mã cũ nữa."],
 };
-const LOOPBACK = /^(localhost|127\..*|\[?::1\]?)$/;
 
 export function mountOverview(ctx) {
   const { state } = ctx;

@@ -5,6 +5,7 @@ const ICONS = {
   home: "M3 5h18v5H3zM3 14h18v5H3zM6.5 7.5h5M6.5 16.5h8",
   model: "M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9",
   talk: "M4 5h16v11H11l-5 4v-4H4z",
+  more: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM16.5 13v7M13 16.5h7",
   warn: "M12 4l9 16H3zM12 10v4M12 17v.5",
   plus: "M12 5v14M5 12h14",
   edit: "M4 20h4L19.5 8.5l-4-4L4 16zM13 7l4 4",
@@ -85,6 +86,7 @@ export function copyButton(label, text, props) {
 
 // ---- words and numbers ----
 
+export const LOOPBACK = /^(localhost|127\..*|\[?::1\]?)$/;
 export const clock = (date) => date.toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
 export const since = (s) => (s < 60 ? `${Math.round(s)} giây` : s < 3600 ? `${Math.floor(s / 60)} phút` : s < 86400 ? `${Math.floor(s / 3600)} giờ` : `${Math.floor(s / 86400)} ngày`);
 export const about = (s) => (s < 60 ? `${Math.max(1, Math.round(s))} giây` : s < 3600 ? `${Math.round(s / 60)} phút` : `${Math.round(s / 3600)} giờ`);

@@ -10,6 +10,7 @@ expect.set_options(timeout=5000)
 sent, problems = [], []  # (method, path) of every request of every tab; console errors
 # What the page copies, as on plain http, where there is no navigator.clipboard. The clipboard of this PC
 # stays as it is.
+PICTURE = '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"/>'
 COPIED = """Object.defineProperty(navigator, "clipboard", { value: undefined });
 document.addEventListener("copy", (e) => { window.copied = document.activeElement.value; e.preventDefault(); });"""
 
@@ -173,7 +174,7 @@ def whole_page():
 
     # phone width, every tab
     page.set_viewport_size({"width": 375, "height": 800})
-    for tab in ("tong-quan", "model", "dung-thu"):
+    for tab in ("tong-quan", "model", "dich-vu", "dung-thu"):
         go(page, tab)
         assert narrow(page), f"{tab} scrolls sideways at 375 px"
 
@@ -517,7 +518,7 @@ def keyboard():
         page.emulate_media(color_scheme=theme, reduced_motion="reduce")
         for width in (1180, 390):
             page.set_viewport_size({"width": width, "height": 900})
-            for view in ("tong-quan", "model", "dung-thu"):
+            for view in ("tong-quan", "model", "dich-vu", "dung-thu"):
                 go(page, view)
                 usable(page, f"{view} at {width}, {theme}")
         go(page, "tong-quan")
@@ -922,6 +923,385 @@ def choosing():
     tick(page)
     expect(page.locator("#model-note")).to_contain_text(re.compile(r"Không đọc được danh sách\. Đang hiện số lúc \d\d:\d\d\."))
     expect(going).to_contain_text("Đang tải 42%")
+
+
+def flow_of(state="off", **more):
+    """Google Flow as GET /v1/admin/services lists it."""
+    return {"name": "flow", "title": "Google Flow", "state": state, "step": None, "steps": None, "error": None,
+            "version": None, "update": None, "admin_url": None, "todo": [], "profiles": [],
+            "third_party": {"name": "ego lite", "maker": "Citro Labs", "url": "https://example.com/ego",
+                            "installed": True, "can_install": True}, **more}
+
+
+def account(aid, name, selected=False, status=None, message=None, **more):
+    return {"id": aid, "name": name, "selected": selected, "missing": False, "status": status, "message": message,
+            "checked_at": 1798426800 if status else None, **more}
+
+
+def todo(*done):
+    names = {"ego": "Cài ego lite", "profile": "Tạo tài khoản trong ego lite", "selected": "Chọn tài khoản",
+             "signed_in": "Đăng nhập Google"}
+    return [{"id": i, "title": t, "help": f"help of {i}", "done": d} for (i, t), d in zip(names.items(), done)]
+
+
+class Flow:
+    """The hub's side of the services, as far as the page can see it. `refuse`: the next change gets this answer."""
+    def __init__(self, page):
+        self.now, self.asked, self.refuse, self.held, self.hold = flow_of(), [], None, [], False
+        page.route("**/v1/hub", lambda r: r.fulfill(json={"host_id": "a" * 32, "name": "May-chu"}))
+        page.route("**/v1/admin/services**", self.answer)
+
+    def answer(self, route):
+        request = route.request
+        if request.method == "GET":
+            return route.fulfill(json={"services": [self.now]}) if self.now else route.fulfill(status=503, json={})
+        self.asked.append((request.method, request.url.split("/services/")[1], request.post_data_json))
+        if self.refuse:
+            status, reason = self.refuse
+            self.refuse = None
+            return route.fulfill(status=status, json={"error": {"message": reason, "reason": reason}})
+        if self.hold:
+            return self.held.append(route)
+        self.change(request.url.rsplit("/", 1)[1], request.post_data_json)
+        route.fulfill(status=202, json=self.now)
+
+    def change(self, what, body):
+        if what == "profiles":
+            self.now["profiles"] = [{**p, "selected": p["id"] in body["ids"]} for p in self.now["profiles"]]
+
+    def release(self, **now):
+        self.hold = False
+        self.now.update(now)
+        for route in self.held:
+            route.fulfill(json=self.now)
+        self.held.clear()
+
+
+def services():
+    """Google Flow: turned on with consent, what is left to do, the accounts, turned off."""
+    page = open_page()
+    flow = Flow(page)
+    sign_in(page, KEY)
+    box, dialog, lead = page.locator("#services"), page.get_by_role("dialog"), page.locator("#services-lead")
+    switch = page.get_by_role("switch", name="Bật Google Flow")
+    asks = lambda: requests("v1/admin/services")
+    expect(page.locator("#headline h1")).to_be_visible()
+    assert asks() == 0, "asked before the part is open"
+    go(page, "dich-vu")
+    expect(lead).to_have_text("Chưa bật dịch vụ nào.")
+    expect(switch).not_to_be_checked()
+    expect(box).to_contain_text("Google có thể hạn chế")
+    expect(box).to_contain_text("bản Flow bạn tự cài")
+    before = asks()
+    tick(page, 30000)
+    assert asks() == before, "asks about a service that is off"
+
+    # ego lite is missing: nothing is sent before the person agrees
+    flow.now["third_party"]["installed"] = False
+    go(page, "model")
+    go(page, "dich-vu")
+    page.wait_for_timeout(200)
+    switch.click()
+    for text in ("Citro Labs", "không tự kiểm được mã băm", "May-chu"):
+        expect(dialog).to_contain_text(text)
+    expect(dialog.get_by_role("link")).to_have_attribute("href", "https://example.com/ego")
+    usable(page, "consent")
+    dialog.get_by_role("button", name="Không cài").click()
+    expect(switch).to_be_focused()
+    expect(switch).not_to_be_checked()
+    assert flow.asked == [], "declined, yet sent"
+    switch.click()
+    flow.hold = True
+    dialog.get_by_role("button", name="Đồng ý và cài ego lite").dblclick()
+    page.wait_for_timeout(200)
+    assert flow.asked == [("POST", "flow", {"enabled": True, "accept_third_party": True})], flow.asked
+    flow.release(state="installing", step=1, steps=2)
+    expect(dialog).to_have_count(0)
+    expect(box).to_contain_text("Đang cài, bước 1/2…")
+    expect(switch).to_be_checked()
+
+    # every 2 seconds while it installs, every 10 with things to do, never while hidden or elsewhere
+    before = asks()
+    tick(page, 10000)
+    assert 4 <= asks() - before <= 6, asks() - before
+    flow.now = flow_of("needs_action", todo=todo(True, False, False, None), step=None)
+    tick(page, 2000)
+    expect(box).to_contain_text("Đang chạy, còn 3 việc: Tạo tài khoản trong ego lite.")
+    before = asks()
+    tick(page, 30000)
+    assert 2 <= asks() - before <= 4, asks() - before
+    page.evaluate("Object.defineProperty(document, 'hidden', {configurable: true, get: () => true});"
+                  "document.dispatchEvent(new Event('visibilitychange'))")
+    before = asks()
+    tick(page, 20000)
+    page.evaluate("delete document.hidden")
+    assert asks() == before, "a hidden page asks"
+    go(page, "model")
+    tick(page, 20000)
+    assert asks() == before, "asks while another part is open"
+    go(page, "dich-vu")
+
+    # what is left: in order, only the first open one is explained
+    steps = box.locator("ol li")
+    expect(steps.locator("small")).to_have_text(["Xong", "Chưa xong", "Chưa xong", "Chưa biết"])
+    expect(box).to_contain_text("help of profile")
+    expect(box).to_contain_text("Làm bước này trên máy này.")
+    for other in ("ego", "selected", "signed_in"):
+        expect(box).not_to_contain_text(f"help of {other}")
+
+    # accounts: what the hub says is text; ticks are saved at once and none is lost
+    flow.now = flow_of("needs_action", todo=todo(True, True, False, None), profiles=[
+        account("1", EVIL), account("2", "Nhà", status="needs_consent", message=EVIL),
+        account("3", "Cũ", True, missing=True), account("4", "Chính", status="no_credits")])
+    tick(page)
+    rows = box.locator(".accounts li")
+    expect(rows).to_have_count(4)
+    expect(rows.nth(0)).to_contain_text(EVIL)
+    expect(rows.nth(1)).to_contain_text(EVIL)
+    expect(rows.nth(1)).to_contain_text("I agree, do not show again")
+    expect(rows.nth(1)).to_contain_text("kiểm lúc")
+    expect(rows.nth(2)).to_contain_text("Không còn trong ego lite")
+    expect(rows.nth(2).get_by_role("button")).to_have_count(0)
+    expect(rows.nth(3)).to_contain_text("chọn thêm một tài khoản khác")
+    expect(page.locator("main img")).to_have_count(0)
+    flow.asked.clear()
+    flow.hold = True
+    picks = box.get_by_role("checkbox")
+    picks.nth(1).check()
+    page.wait_for_timeout(100)
+    picks.nth(3).check()
+    picks.nth(2).uncheck()
+    page.wait_for_timeout(100)
+    assert [a[2]["ids"] for a in flow.asked] == [["3", "2"]], flow.asked
+    flow.hold = False
+    flow.change("profiles", {"ids": ["3", "2"]})
+    flow.release()
+    page.wait_for_timeout(300)
+    assert [a[2]["ids"] for a in flow.asked] == [["3", "2"], ["2", "4"]], flow.asked
+    assert [picks.nth(i).is_checked() for i in range(4)] == [False, True, False, True]
+    flow.refuse = 422, "unknown_profile"
+    picks.nth(0).click()
+    expect(page.locator(".toast")).to_contain_text("không còn trong ego lite")
+    expect(picks.nth(0)).not_to_be_checked()
+
+    # one check at a time, and what it found
+    flow.asked.clear()
+    flow.hold = True
+    rows.nth(1).get_by_role("button", name="Kiểm tra Nhà").dblclick()
+    expect(rows.nth(1).get_by_role("button")).to_have_text("Đang kiểm…")
+    expect(rows.nth(0).get_by_role("button")).to_be_disabled()
+    page.wait_for_timeout(100)
+    assert flow.asked == [("POST", "flow/check", {"id": "2"})], flow.asked
+    listed = requests("v1/models")
+    flow.now["profiles"][1].update(status="ok", message=None)
+    flow.release(state="running", todo=todo(True, True, True, True))
+    expect(page.locator(".toast")).to_contain_text("Nhà: Dùng được.")
+    expect(rows.nth(1)).to_contain_text("Dùng được")
+    expect(box.locator("ol")).to_have_count(0)
+    page.wait_for_timeout(200)
+    assert requests("v1/models") > listed, "the list of models is not read again"
+    flow.refuse = 409, "busy"
+    rows.nth(1).get_by_role("button").click()
+    expect(page.locator(".toast")).to_contain_text("đang bận")
+
+    # readable, with the keyboard, on a phone and in the dark
+    flow.now["todo"] = todo(True, True, True, False)
+    flow.now["state"] = "needs_action"
+    go(page, "model")
+    go(page, "dich-vu")
+    expect(box).to_contain_text("không bao giờ hỏi mật khẩu Google")
+    for theme in ("light", "dark"):
+        page.emulate_media(color_scheme=theme, reduced_motion="reduce")
+        for width in (1180, 360):
+            page.set_viewport_size({"width": width, "height": 900})
+            usable(page, f"services at {width}, {theme}")
+    page.locator("#view-dich-vu h1").focus()
+    names = walk(page, "Kiểm tra Chính")
+    assert "Bật Google Flow" in names, names
+
+    # off, and a service that cannot be turned on
+    flow.asked.clear()
+    flow.refuse = 409, "port_in_use"
+    switch.press("Space")
+    expect(page.locator(".toast")).to_contain_text("giữ cổng")
+    expect(switch).to_be_checked()
+    flow.now = flow_of("off")
+    switch.press("Space")
+    expect(lead).to_have_text("Chưa bật dịch vụ nào.")
+    assert flow.asked == [("POST", "flow", {"enabled": False})] * 2, flow.asked
+    flow.now = flow_of("failed", error={"code": "install_failed", "message": "winget " + EVIL})
+    switch.click()
+    expect(box).to_contain_text("Không bật được: chưa cài được ego lite.")
+    expect(box).to_contain_text("Hub ghi lại: winget " + EVIL)
+    flow.asked.clear()
+    flow.now["third_party"]["installed"] = False  # the page does not know yet
+    flow.refuse = 409, "needs_consent"
+    box.get_by_role("button", name="Thử lại").click()
+    expect(dialog).to_contain_text("Citro Labs")
+    assert flow.asked == [("POST", "flow", {"enabled": True})], flow.asked
+    page.keyboard.press("Escape")
+
+    # ego lite has to be installed by hand; an address that is not of the web is no link
+    flow.now = flow_of(third_party={"name": "ego lite", "maker": "Citro Labs", "url": "javascript:alert(1)",
+                                    "installed": False, "can_install": False})
+    go(page, "model")
+    go(page, "dich-vu")
+    expect(box).to_contain_text("Đang tắt")
+    switch.click()
+    expect(dialog).to_contain_text("tải bản cài về")
+    expect(dialog.get_by_role("link")).to_have_count(0)
+    flow.asked.clear()
+    flow.refuse = 409, "needs_consent"
+    dialog.get_by_role("button", name="Đã cài xong, bật Flow").click()
+    expect(dialog).to_contain_text("chưa thấy ego lite")
+    assert flow.asked == [("POST", "flow", {"enabled": True})], "consent was given for the person"
+    page.keyboard.press("Escape")
+
+    flow.now = flow_of("unsupported")
+    go(page, "model")
+    go(page, "dich-vu")
+    expect(box).to_contain_text("chưa dùng được Google Flow")
+    expect(switch).to_have_count(0)
+
+    # the hub does not answer: the last state stays, and the page tries again
+    flow.now = None
+    go(page, "model")
+    go(page, "dich-vu")
+    expect(lead).to_contain_text("Không đọc được trạng thái mới")
+    expect(box).to_contain_text("Google Flow")
+    flow.now = flow_of("running", profiles=[account("1", "Nhà", True, "ok")])
+    tick(page)
+    expect(box).to_contain_text("Đang chạy.")
+
+    # nothing goes on after logout
+    page.click("#logout")
+    expect(box).to_be_empty()
+    page.wait_for_timeout(200)
+    before = len(sent)
+    tick(page, 20000)
+    assert len(sent) == before, sent[before:]
+
+
+def services_elsewhere():
+    """Opened on another machine: the host is named, for what has to be done on its screen."""
+    page = open_page()
+    flow = Flow(page)
+    flow.now = flow_of("needs_action", todo=todo(True, True, True, False),
+                       profiles=[account("1", "Nhà", True, "not_signed_in")])
+    page.goto(URL.replace("127.0.0.1", "hub.localhost"))
+    sign_in(page, KEY)
+    go(page, "dich-vu")
+    box = page.locator("#services")
+    expect(box.locator("ol")).to_contain_text("Làm bước này trên máy chủ May-chu.")
+    expect(box.locator(".accounts li")).to_contain_text("Trên máy chủ May-chu, mở ego lite")
+    expect(box).not_to_contain_text("trên máy này")
+    expect(box.get_by_role("link")).to_have_count(0)
+
+
+def flow_tries():
+    """An image and a video of Google Flow in "Dùng thử": the waiting, the result, and nothing sent twice."""
+    page = open_page()
+    flow = Flow(page)
+    flow.now = flow_of("running", profiles=[account("1", "Nhà", True, "ok")])
+    held, made = [], []
+    page.route("**/v1/images/generations", lambda r: held.append(r))
+    page.route("**/v1/media/**", lambda r: r.fulfill(content_type="image/svg+xml", body=PICTURE))
+    vid, video = "flow-" + "b" * 32, {"status": "queued"}
+    page.route("**/v1/videos", lambda r: (made.append(r.request.post_data_json), r.fulfill(json={"id": vid})))
+    page.route(f"**/v1/videos/{vid}", lambda r: r.fulfill(json={"id": vid, **video}))
+    sign_in(page, KEY)
+    expect(page.locator("#headline h1")).to_contain_text("Mọi thứ đang dùng được")
+    go(page, "dich-vu")
+    page.get_by_role("button", name="Thử tạo ảnh").click()
+    panel, card = page.locator("#dung-thu form.try-panel:visible"), page.locator("#dung-thu .try-card")
+    send = panel.locator("button[type=submit]")
+    expect(panel.locator("[data-model=flow-image]")).to_have_attribute("aria-pressed", "true")
+    panel.locator("textarea").fill("một con thuyền")
+    send.dblclick()
+    expect(card).to_contain_text("Đang chờ tới lượt hoặc đang tạo trên Google Flow…")
+    expect(send).to_be_disabled()
+    page.wait_for_timeout(200)
+    assert len(held) == 1 and held[0].request.post_data_json["model"] == "flow-image", held
+    held[0].fulfill(json={"data": [{"url": URL + "v1/media/flow-" + "a" * 32 + ".png"}]})
+    expect(card.locator("img")).to_be_visible()
+
+    # refused: said as it is, and not sent again
+    send.click()
+    page.wait_for_timeout(200)
+    held[1].fulfill(status=400, json={"error": {"message": "Rejected " + EVIL, "reason": "declined"}})
+    expect(card.first).to_contain_text("Flow không nhận yêu cầu này. Sửa mô tả rồi gửi lại. Hub ghi lại: Rejected " + EVIL)
+    tick(page, 20000)
+    assert len(held) == 2, "sent again by itself"
+
+    # a video costs credits
+    go(page, "dich-vu")
+    page.get_by_role("button", name="Thử tạo video").click()
+    panel.locator("textarea").fill("sóng biển")
+    send.click()
+    expect(panel).to_contain_text("dùng credit")
+    panel.get_by_role("button", name="Thôi, không tạo").click()
+    page.wait_for_timeout(200)
+    assert not made, "declined, yet sent"
+    send.click()
+    panel.get_by_role("button", name="Dùng credit và tạo video").dblclick()
+    expect(card.first).to_contain_text("Đang xếp hàng")
+    page.wait_for_timeout(200)
+    assert len(made) == 1, made
+    video.update(status="processing")
+    tick(page)
+    expect(card.first).to_contain_text("Đang tạo…")
+    video.update(status="completed", url=URL + "v1/media/flow-" + "c" * 32 + ".mp4")
+    tick(page)
+    expect(card.first.locator("video")).to_be_visible()
+
+    # the hub restarted midway: the person looks before paying again
+    video.clear()
+    video.update(status="failed", reason="interrupted")
+    send.click()
+    panel.get_by_role("button", name="Dùng credit và tạo video").click()
+    page.wait_for_timeout(200)
+    tick(page)
+    expect(card.first).to_contain_text("xem trong Google Flow trước khi gửi lại")
+    tick(page, 20000)
+    assert len(made) == 2, "sent again by itself"
+
+
+def flow_whole():
+    """Nothing of the hub is faked here: turn on, choose an account, check it, make an image."""
+    page = open_page()
+    sign_in(page, KEY)
+    expect(page.locator("#headline h1")).to_be_visible()
+    go(page, "dich-vu")
+    box, panel = page.locator("#services"), page.locator("#dung-thu form.try-panel:visible")
+
+    def later(what, text):
+        for _ in range(60):  # the page looks again by its clock, the hub works by a real one
+            if text in what.inner_text():
+                return
+            tick(page, 2000)
+            page.wait_for_timeout(100)
+        expect(what).to_contain_text(text)
+
+    expect(box).to_contain_text("Đang tắt.")
+    page.get_by_role("switch", name="Bật Google Flow").click()
+    page.get_by_role("dialog").get_by_role("button", name="Đồng ý và cài ego lite").click()
+    later(box, "còn 2 việc: Chọn tài khoản cho hub dùng.")
+    rows = box.locator(".accounts li")
+    expect(rows).to_have_count(3)
+    rows.nth(1).get_by_role("checkbox").check()
+    later(box, "còn 1 việc: Đăng nhập Google Flow.")
+    expect(box).to_contain_text("bấm Kiểm tra")
+    rows.nth(1).get_by_role("button", name="Kiểm tra").click()
+    later(rows.nth(1), "Dùng được")
+    expect(box).to_contain_text("Đang chạy.")
+    page.get_by_role("button", name="Thử tạo ảnh").click()
+    expect(panel.locator("[data-model=flow-image]")).to_have_attribute("aria-pressed", "true")
+    panel.locator("textarea").fill("một con thuyền")
+    panel.locator("button[type=submit]").click()
+    picture = page.locator("#dung-thu .try-card img")
+    expect(picture).to_be_visible(timeout=15000)
+    page.wait_for_function("document.querySelector('#dung-thu .try-card img').naturalWidth === 1")
+    assert "/v1/media/flow-" in picture.get_attribute("src"), picture.get_attribute("src")
 
 
 with sync_playwright() as pw:

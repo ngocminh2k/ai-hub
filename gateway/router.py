@@ -2,6 +2,7 @@
 /v1/systemone and /health are d3_gateway's, unchanged. Everything else is matched against ROUTES and passed
 through as is (no format conversion, no retry, no fallback to another service).
 A chat or an embedding for a model that the hub installed goes to its machine (hub/serve.py).
+flow-image and flow-video are made here (flow.py) once the owner switched Google Flow on, with /v1/admin/services.
 /v1/files and /v1/jobs are the router's own: files and queued jobs for the models on the hub.
 /docs, /docs.md, /llms.txt and /openapi.json serve the two files in docs/, keyless.
 /, /ui/<name>.{js,css} and /ui/fonts/ serve the management page in ui/, keyless.
@@ -23,6 +24,7 @@ from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import d3_gateway
+import flow
 from hub import appchannel, core, files, handover, identity, pairing, serve
 try:
     import models_admin
@@ -96,6 +98,7 @@ ROUTES = [(m.split(), re.compile(p), to) for m, p, to in (
     ("GET", r"/v1/queue", "queue"),
     ("GET", r"/(ui/([a-z0-9-]+\.(js|css)|fonts/(fonts\.css|OFL\.txt|[a-z0-9-]+\.woff2)))?", "ui"),
     *((m, p, "models_admin") for m, p in getattr(models_admin, "ROUTES", ())),
+    *((m, p, "services") for m, p in flow.ROUTES),
 )]
 INSTALLED = re.compile(r"[a-z0-9][a-z0-9-]{0,47}")  # a name an installed model can have: `cx/...` never asks the hub
 _wanted = []  # the installed models, as last heard
@@ -357,7 +360,12 @@ def catalog():
         jobs = {"9router": pool.submit(_nine_models, pool), "muse-studio": pool.submit(_muse_models, pool),
                 "hub": pool.submit(_hub_models)}
         found = {name: _result(job) for name, job in jobs.items()}
-    return {"object": "list", "data": [m for models in found.values() for m in models or []],
+    data = [m for models in found.values() for m in models or []]
+    if flow.on():  # then they are the hub's own, not muse-studio's
+        data = [m for m in data if m["id"] not in flow.MODELS]
+        for mid, kind, status, why, profiles in flow.service().models():
+            data.append({**_entry(mid, kind, status), "profiles": profiles, **({"reason": why} if why else {})})
+    return {"object": "list", "data": data,
             "sources": {name: "offline" if models is None else "ready" for name, models in found.items()},
             "not_installed": _not_installed(found)}
 
@@ -624,7 +632,7 @@ class H(d3_gateway.H):
     def end_headers(self):
         # an answer can hold a code or the key; what is installed changes any moment
         if getattr(self, "path", "").startswith(("/v1/admin/invite", "/v1/admin/models", "/v1/admin/hf-token",
-                                                 "/v1/admin/login-code", "/v1/login")):
+                                                 "/v1/admin/login-code", "/v1/admin/services", "/v1/login")):
             self.send_header("Cache-Control", "no-store")
         if hub := identity.hub_id():
             self.send_header("X-AI-Hub", hub)
@@ -789,6 +797,91 @@ class H(d3_gateway.H):
             return self.end_headers()
         self._send(code, out)
 
+    def _services(self, path):
+        n = self._length() or 0
+        if n > 65536:
+            return self._refuse(422, "send a small JSON body with its Content-Length", reason="bad_request")
+        try:
+            body = json.loads(self.rfile.read(n)) if n else None
+        except (ValueError, RecursionError):
+            return self._fail(422, "body must be a JSON object", reason="bad_request")
+        self._flow(lambda: flow.service().admin(self.command, path, body))
+
+    def _flow(self, work):
+        """Answer with what flow.py says: work() -> (status, object)"""
+        try:
+            code, out = work()
+        except flow.Gone:
+            return
+        except flow.Refused as e:
+            return self._fail(e.code, e.msg, {"Retry-After": "30"} if e.code == 429 else None, e.reason, e.details)
+        except Exception as e:
+            print(f"flow: {type(e).__name__}: {e}", flush=True)
+            return self._fail(500, f"the hub failed: {type(e).__name__}", reason="error")
+        _relink(out, base_url(self.headers.get_all("Host") or [], self.connection.getsockname()))
+        self._send(code, out)
+
+    def _flow_make(self, path, fields):
+        sock = self.connection.getsockname()
+
+        def work():
+            job, refs = flow.job(path, fields, lambda host: base_url([host], sock) == f"http://{host}")
+            if job.kind == "video":
+                return 200, flow.service().video(job, refs)
+            return 200, flow.service().image(job, refs, serve.Answer(self.connection)._gone)
+        self._flow(work)
+
+    def _flow_get(self, tid, content, name):
+        """A video's task, or a file that Flow made here; also when it is switched off by now."""
+        task = flow.service().task(tid) if tid else None
+        if tid and not (task and (task["status"] == "completed" or not content)):
+            return self._fail(404, "the video is not there yet" if task else "no such task", reason="no_such_task")
+        if tid and not content:
+            if self.command == "HEAD":
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                return self.end_headers()
+            return self._flow(lambda: (200, task))
+        file = flow.service().media(task["result"]["filename"] if tid else name)
+        if not file:
+            return self._fail(404, "no such file", reason="no_such_media")
+        self._file(file)
+
+    def _file(self, path):
+        """A file, or the part of it that Range asks for: a browser needs that to play a video."""
+        kind = {ext: mime for mime, ext in flow.RESULTS.items()}[path.suffix]
+        with open(path, "rb") as f:
+            size = os.fstat(f.fileno()).st_size
+            first, last, code = 0, size - 1, 200
+            m = re.fullmatch(r"bytes=([0-9]{0,18})-([0-9]{0,18})", self.headers.get("Range", ""))
+            if m and (m[1] or m[2]):  # any other Range may be ignored
+                code = 206
+                first = int(m[1]) if m[1] else max(0, size - int(m[2]))
+                last = min(last, int(m[2])) if m[1] and m[2] else last
+                if m[1] and m[2] and int(m[2]) < first:
+                    first, last, code = 0, size - 1, 200  # not a range at all
+                elif first >= size:
+                    self.send_response(416)
+                    self.send_header("Content-Range", f"bytes */{size}")
+                    self.send_header("Content-Length", "0")
+                    return self.end_headers()
+            left = last - first + 1
+            self.send_response(code)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(left))
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            if code == 206:
+                self.send_header("Content-Range", f"bytes {first}-{last}/{size}")
+            self.end_headers()
+            if self.command == "HEAD":
+                return
+            f.seek(first)
+            with contextlib.suppress(OSError):  # the client left
+                while left and (chunk := f.read(min(left, 65536))):
+                    self.wfile.write(chunk)
+                    left -= len(chunk)
+
     def _upload(self):
         n = self._length_or_fail()
         if n is None:
@@ -890,13 +983,17 @@ class H(d3_gateway.H):
         if not path.startswith("/v1/media/") and not self._has_key():
             return self._refuse(401, "bad or missing router key: see GET /docs",
                                 reason="bad_key" if to in ("machines", "machine", "invite", "login_code",
-                                                              "models_admin") else None)
+                                                              "models_admin", "services") else None)
         if to == "invite":
             return self._invite()
         if to == "login_code":
             return self._login_code()
         if to == "models_admin":
             return self._models_admin()
+        if to == "services":
+            return self._services(path)
+        if self.command != "POST" and (own := flow.OWN.fullmatch(path)):
+            return self._flow_get(*own.groups())
         if to == "machines":
             return self._hub(_list_machines, "hub_unreachable")
         if to == "machine":
@@ -931,6 +1028,9 @@ class H(d3_gateway.H):
                     return self._fail(400, "body must be a JSON object with a string 'model'")
             if model and (found := _find(model)):
                 return self._ask(found, path, body)
+        if (body is not None and (to == "muse-studio" or model in flow.MODELS) and flow.on()
+                and flow.model_of(fields := flow.parse(self.headers.get("Content-Type"), body))):
+            return self._flow_make(path, fields)
         if to == "model":
             to = "muse-studio" if model.startswith(("muse-", "flow-")) else "9router"
         self._forward(to, body)

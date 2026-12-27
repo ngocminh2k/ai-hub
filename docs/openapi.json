@@ -1996,6 +1996,350 @@
     }
    }
   },
+  "/v1/admin/services": {
+   "get": {
+    "tags": [
+     "Chung"
+    ],
+    "operationId": "listServices",
+    "summary": "Các dịch vụ đi kèm hub (hiện chỉ có Google Flow); không mở trình duyệt",
+    "responses": {
+     "200": {
+      "description": "Trạng thái",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "services": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/Service"
+           }
+          }
+         },
+         "required": [
+          "services"
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Sai hoặc thiếu key của router",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "Địa chỉ gọi không thuộc máy chủ, LAN hay Tailscale (reason not_local_network)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/admin/services/{name}": {
+   "post": {
+    "tags": [
+     "Chung"
+    ],
+    "operationId": "switchService",
+    "summary": "Bật, thử lại hoặc tắt một dịch vụ",
+    "parameters": [
+     {
+      "name": "name",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "enum": [
+        "flow"
+       ]
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "enabled": {
+          "type": "boolean"
+         },
+         "accept_third_party": {
+          "type": "boolean",
+          "description": "Đồng ý để hub cài ego lite của Citro Labs bằng winget"
+         }
+        },
+        "additionalProperties": false,
+        "required": [
+         "enabled"
+        ]
+       },
+       "example": {
+        "enabled": true,
+        "accept_third_party": true
+       }
+      }
+     }
+    },
+    "responses": {
+     "202": {
+      "description": "Đã nhận",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Service"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Sai hoặc thiếu key của router",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "Địa chỉ gọi không thuộc máy chủ, LAN hay Tailscale (reason not_local_network)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "no_such_service",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "needs_consent, unsupported",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "bad_request",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/admin/services/flow/profiles": {
+   "put": {
+    "tags": [
+     "Chung"
+    ],
+    "operationId": "chooseFlowProfiles",
+    "summary": "Chọn các tài khoản Flow mà hub được dùng",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "ids": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          }
+         }
+        },
+        "additionalProperties": false,
+        "required": [
+         "ids"
+        ]
+       },
+       "example": {
+        "ids": [
+         "1"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Đã lưu",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Service"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Sai hoặc thiếu key của router",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "Địa chỉ gọi không thuộc máy chủ, LAN hay Tailscale (reason not_local_network)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "unsupported",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "bad_request, unknown_profile",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/admin/services/flow/check": {
+   "post": {
+    "tags": [
+     "Chung"
+    ],
+    "operationId": "checkFlowProfile",
+    "summary": "Mở trang Flow bằng một tài khoản rồi đóng, không tạo gì; mất tới 2 phút",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "id": {
+          "type": "string"
+         }
+        },
+        "additionalProperties": false,
+        "required": [
+         "id"
+        ]
+       },
+       "example": {
+        "id": "1"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Đã kiểm xong; kết quả ở profiles",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Service"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Sai hoặc thiếu key của router",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "Địa chỉ gọi không thuộc máy chủ, LAN hay Tailscale (reason not_local_network)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "busy, unsupported",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "bad_request, unknown_profile",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "bridge_down",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/v1/chat/completions": {
    "post": {
     "tags": [
@@ -2658,7 +3002,7 @@
            ]
           },
           "maxItems": 10,
-          "description": "File mẫu: data URL, link công khai hoặc base64. Tối đa 10 file, 40 MB mỗi file, 100 MB tổng. flow-image chỉ nhận ảnh"
+          "description": "File mẫu: data URL, base64, hoặc link công khai. Tối đa 10 file, 40 MB mỗi file, 100 MB tổng. Flow do hub làm không nhận link công khai, chỉ nhận thêm link /v1/media/flow-... của hub. flow-image chỉ nhận ảnh"
          },
          "timeout": {
           "type": "integer",
@@ -2773,7 +3117,7 @@
       }
      },
      "429": {
-      "description": "Đang bận, thử lại sau",
+      "description": "Đang bận: chưa tạo gì, thử lại sau",
       "content": {
        "application/json": {
         "schema": {
@@ -2968,6 +3312,16 @@
        }
       }
      },
+     "402": {
+      "description": "Tài khoản Flow hết credit",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
      "411": {
       "description": "Thiếu Content-Length",
       "content": {
@@ -2980,6 +3334,26 @@
      },
      "413": {
       "description": "Quá lớn",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Trường sai hoặc thiếu",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "Đang bận: chưa tạo gì, thử lại sau",
       "content": {
        "application/json": {
         "schema": {
@@ -3406,7 +3780,7 @@
            ]
           },
           "maxItems": 10,
-          "description": "File mẫu: data URL, link công khai hoặc base64. Tối đa 10 file, 40 MB mỗi file, 100 MB tổng. flow-video nhận ảnh và video"
+          "description": "File mẫu: data URL, base64, hoặc link công khai. Tối đa 10 file, 40 MB mỗi file, 100 MB tổng. Flow do hub làm không nhận link công khai, chỉ nhận thêm link /v1/media/flow-... của hub. flow-video nhận ảnh và video"
          },
          "videos": {
           "type": "array",
@@ -3509,6 +3883,16 @@
      },
      "422": {
       "description": "Trường sai hoặc thiếu",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "Đã có 10 việc Flow đang chờ (queue_full)",
       "content": {
        "application/json": {
         "schema": {
@@ -3681,6 +4065,9 @@
         }
        }
       }
+     },
+     "206": {
+      "description": "Một đoạn của file"
      }
     }
    }
@@ -3746,6 +4133,9 @@
         }
        }
       }
+     },
+     "416": {
+      "description": "Range nằm ngoài file"
      },
      "502": {
       "description": "Dịch vụ phía sau lỗi hoặc từ chối",
@@ -5144,6 +5534,13 @@
      "reason": {
       "type": "string",
       "description": "Chỉ có khi status là offline: proxy_failed, no_account, no_profile, bridge_down, no_heartbeat, stopped; có thể thêm mã mới"
+     },
+     "profiles": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Chỉ flow-* khi hub tự làm: tên tài khoản gửi được trong trường profile"
      }
     },
     "required": [
@@ -5290,6 +5687,10 @@
      },
      "error": {
       "description": "Có khi failed"
+     },
+     "reason": {
+      "type": "string",
+      "description": "Có khi failed, với Flow do hub làm. busy, not_started, no_credits...: chưa tạo gì. timeout, error, failed, interrupted: có thể đã tạo và tính credit"
      }
     },
     "required": [
@@ -5756,6 +6157,195 @@
       "description": "Chạy bằng CPU, chậm hơn nhiều"
      }
     }
+   },
+   "Service": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string",
+      "enum": [
+       "flow"
+      ]
+     },
+     "title": {
+      "type": "string"
+     },
+     "state": {
+      "type": "string",
+      "enum": [
+       "off",
+       "installing",
+       "needs_action",
+       "running",
+       "failed",
+       "unsupported"
+      ]
+     },
+     "step": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "description": "Khi installing: 1 cài ego lite, 2 mở ego lite và đọc danh sách tài khoản"
+     },
+     "steps": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "description": "Khi installing: số bước"
+     },
+     "error": {
+      "type": [
+       "object",
+       "null"
+      ],
+      "description": "Khi failed",
+      "properties": {
+       "code": {
+        "type": "string",
+        "enum": [
+         "install_failed",
+         "ego_not_opened",
+         "ego_no_answer"
+        ]
+       },
+       "message": {
+        "type": "string"
+       }
+      }
+     },
+     "version": {
+      "type": "string"
+     },
+     "update": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "admin_url": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "todo": {
+      "type": "array",
+      "description": "Việc phải làm tay, theo thứ tự",
+      "items": {
+       "type": "object",
+       "properties": {
+        "id": {
+         "type": "string",
+         "enum": [
+          "ego",
+          "profile",
+          "selected",
+          "signed_in"
+         ]
+        },
+        "title": {
+         "type": "string"
+        },
+        "help": {
+         "type": "string"
+        },
+        "done": {
+         "type": [
+          "boolean",
+          "null"
+         ],
+         "description": "null: chưa biết"
+        }
+       }
+      }
+     },
+     "profiles": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "id": {
+         "type": "string"
+        },
+        "name": {
+         "type": "string"
+        },
+        "selected": {
+         "type": "boolean"
+        },
+        "missing": {
+         "type": "boolean",
+         "description": "Đã chọn nhưng không còn trong ego lite"
+        },
+        "status": {
+         "type": [
+          "string",
+          "null"
+         ],
+         "enum": [
+          null,
+          "ok",
+          "not_signed_in",
+          "no_access",
+          "no_credits",
+          "needs_consent",
+          "error"
+         ]
+        },
+        "message": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "checked_at": {
+         "type": [
+          "integer",
+          "null"
+         ],
+         "description": "Giây Unix"
+        }
+       }
+      }
+     },
+     "third_party": {
+      "type": "object",
+      "properties": {
+       "name": {
+        "type": "string"
+       },
+       "maker": {
+        "type": "string"
+       },
+       "url": {
+        "type": "string"
+       },
+       "installed": {
+        "type": "boolean"
+       },
+       "can_install": {
+        "type": "boolean",
+        "description": "Máy có winget"
+       }
+      }
+     }
+    },
+    "required": [
+     "name",
+     "title",
+     "state",
+     "step",
+     "steps",
+     "error",
+     "version",
+     "update",
+     "admin_url",
+     "todo",
+     "profiles",
+     "third_party"
+    ]
    }
   }
  }
