@@ -7,6 +7,8 @@ Biến các máy tính trong nhà hoặc văn phòng thành một hệ thống A
 - **Google Flow.** Bật một công tắc để tạo ảnh và video bằng tài khoản Google của chính bạn (Windows).
 - **Dùng ở xa qua Tailscale.** Hub không mở ra Internet công khai và không gửi thông tin máy của bạn đi đâu.
 
+![Trang Tổng quan: hai máy và các model đang chạy trên từng máy](docs/images/tong-quan.png)
+
 Cách gọi theo chuẩn OpenAI: [`docs/API.md`](docs/API.md), hoặc `http://ai-hub.local:8131/docs` khi hub đang chạy.
 
 > **Chưa có bản phát hành.** Bộ cài cho Windows và Mac đang được thử. Khi có, link tải nằm ở trang [Releases](https://github.com/ngocminh2k/ai-hub/releases). Kế hoạch: [`KE-HOACH.md`](KE-HOACH.md).
@@ -22,13 +24,19 @@ Cách gọi theo chuẩn OpenAI: [`docs/API.md`](docs/API.md), hoặc `http://ai
 3. Máy đầu tiên: chọn **Làm máy chủ mới**. Windows hỏi quyền một lần để mở tường lửa cho mạng nhà.
 4. Máy tiếp theo: cài như trên, chọn **Tham gia hub**, gõ mã 8 số hiện ra khi bấm **Mời máy** trên trang của hub.
 
+   ![Hộp Mời thêm máy với mã 8 số](docs/images/moi-may.png)
+
 Hub chạy khi bạn đã đăng nhập vào máy. Đóng cửa sổ thì hub vẫn chạy ở khay hệ thống; muốn tắt hẳn thì chọn **Thoát** ở đó.
 
 ## Dùng
 
 - **Mở trang quản lý:** bấm biểu tượng AI Hub ở khay, chọn **Mở AI Hub**.
 - **Thêm model:** mục **Model**, dán link Hugging Face. Hiện nhận model chat và embedding dạng GGUF.
+
+  ![Chọn máy để cài model: máy nào vừa, máy nào thiếu bộ nhớ](docs/images/cai-model.png)
 - **Google Flow:** mục **Dịch vụ**, bật công tắc rồi làm theo các bước. Flow cần trình duyệt ego lite của Citro Labs; hub hỏi trước khi cài. Google có thể hạn chế tài khoản được dùng tự động, và video tốn credit của bạn.
+
+  ![Mục Dịch vụ với Google Flow đang bật và hai tài khoản dùng được](docs/images/dich-vu.png)
 - **Từ phần mềm khác:** địa chỉ `http://ai-hub.local:8131/v1`, key lấy trên trang quản lý.
 - **Từ xa:** cài [Tailscale](https://tailscale.com) trên cả hai máy, rồi dùng địa chỉ Tailscale của máy chủ.
 
