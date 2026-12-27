@@ -190,8 +190,16 @@ impl Paths {
         self.bin.join(if cfg!(windows) { "nats-server.exe" } else { "nats-server" })
     }
 
+    /// There while an old hub's successor did get ready but `keep` could not write that down yet.
+    pub fn good_mark(&self) -> PathBuf {
+        self.state.join("old-tasks.good")
+    }
+
     /// An old hub was switched off for this one, which has not shown yet that it runs.
     pub fn is_trial(&self) -> bool {
+        if self.good_mark().exists() {
+            return false;
+        }
         let record = std::fs::read(self.state.join("old-tasks.json")).unwrap_or_default();
         serde_json::from_slice::<Value>(&record).unwrap_or_default()["pending"] == true
     }

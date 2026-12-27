@@ -178,6 +178,8 @@ mod imp {
         }
     }
 
+    /// This same program, from a folder the user can write: it loads no DLL from there (build.rs). Somebody who can
+    /// replace the program itself gets what the user then allows; that is a risk of every install per user.
     fn elevated(action: &str) -> Result<i32, Why> {
         let exe = std::env::current_exe().map_err(|_| Why::Failed)?;
         let (verb, exe, args) = (wide("runas"), wide(&exe.to_string_lossy()), wide(&format!("--firewall {action}")));

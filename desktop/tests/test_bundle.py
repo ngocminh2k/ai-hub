@@ -21,18 +21,20 @@ def repo(tmp_path):
         (root / name).parent.mkdir(parents=True, exist_ok=True)
         (root / name).write_text("*.env\n" if name == ".gitignore" else name)
     subprocess.run(["git", "init", "-q", str(root)], check=True)
-    subprocess.run(["git", "-C", str(root), "add", "hub/a.py"], check=True)  # the others are new, not tracked
+    tracked = [".gitignore", "hub/a.py", "gateway/r.py", "tools.json", "pair.ps1", "KE-HOACH.md", "tests/t.py"]
+    subprocess.run(["git", "-C", str(root), "add", *tracked], check=True)
     return root
 
 
-def test_only_listed_folders_and_nothing_ignored(repo):
-    assert bundle.app_files(repo) == ["gateway/r.py", "hub/a.py", "hub/new.py", "pair.ps1", "tools.json"]
+def test_only_tracked_files_of_the_listed_folders(repo):
+    """hub/new.py is not tracked: whatever lies around must not get into the installer."""
+    assert bundle.app_files(repo) == ["gateway/r.py", "hub/a.py", "pair.ps1", "tools.json"]
 
 
 def test_manifest_is_what_the_hub_accepts(repo, tmp_path):
     bundle.copy_app(tmp_path / "app", repo)
     names = [name for name, _ in pairing._listed(tmp_path / "app")]  # exits on a wrong hash or a foreign path
-    assert sorted(names) == ["hub/a.py", "hub/new.py", "pair.ps1", "tools.json"]
+    assert sorted(names) == ["hub/a.py", "pair.ps1", "tools.json"]
 
 
 def test_missing_dlls_are_named_not_taken_from_the_system(tmp_path, capsys, monkeypatch):

@@ -5,11 +5,11 @@ import ctypes
 import http.server
 import json
 import os
+import shutil
 import socket
 import subprocess
 import threading
 import time
-import urllib.error
 import urllib.request
 from ctypes import wintypes as W
 from pathlib import Path
@@ -301,24 +301,6 @@ def test_leaving_while_work_runs(gui):
     assert app.marks("worker")[-1][2] == "end"  # its work was finished
 
 
-def test_a_member_opens_the_hub_in_the_browser_logged_in(gui, tmp_path):
-    (tmp_path / "hồ sơ").mkdir()
-    (tmp_path / "hồ sơ" / "hub.json").write_text('{"url": "tls://ai-hub.local:4222", "ip": "127.0.0.1"}')
-    app = gui("worker")
-    app.wait_state(tray="good", line="Đã nối với hub")
-    link, = until(app.browser)
-    assert windows(app.process.pid) == {} and KEY not in link and "#" not in link
-
-    class Stay(urllib.request.HTTPRedirectHandler):
-        def redirect_request(self, *a):
-            return None
-    with pytest.raises(urllib.error.HTTPError) as sent_on:
-        urllib.request.build_opener(Stay).open(link, timeout=5)
-    assert sent_on.value.headers["Location"] == f"http://127.0.0.1:{app.port + 1}/#key={KEY}"
-    with pytest.raises(OSError):  # once
-        urllib.request.build_opener(Stay).open(link, timeout=5)
-
-
 # ---- the first start ----
 
 PC_A = {"hub_id": "a" * 16, "name": "PC-A", "epoch": 1, "host_id": "c" * 32, "addr": "127.0.0.1", "via": "lan"}
@@ -327,7 +309,7 @@ PC_A = {"hub_id": "a" * 16, "name": "PC-A", "epoch": 1, "host_id": "c" * 32, "ad
 def verbs(app):
     """[(verb, input)] without those that only look."""
     lines = [line.split(None, 1) for line in (app.folder / "asked.txt").read_text().splitlines()]
-    return [(verb, json.loads(said)) for verb, said in lines if verb not in ("status", "discover", "check-host", "check-old")]
+    return [(verb, json.loads(said)) for verb, said in lines if verb not in ("status", "discover", "check-host", "check-old", "find-hub")]
 
 
 @pytest.fixture
@@ -577,6 +559,27 @@ def test_an_old_hub_comes_back_when_the_app_does_not_get_ready(fresh, old_hub, e
         heading(page, "Máy này đã có hub")
 
 
+def test_a_hub_that_got_ready_is_never_given_back(fresh, old_hub, gui, entry):
+    """Also when that cannot be written down: given back, it would lose its key and its identity."""
+    old = old_hub()
+    app, debug = fresh(port=old.port)
+    (app.folder / "keep-fails.txt").touch()
+    with page_of(debug) as page:
+        take_over(page)
+        app.wait_state(**GOOD, role="host")
+    until(lambda: "keep" in app.asked())
+    assert app.quit() == 0
+    again = gui(known=False, lan=None, port=old.port)
+    again.wait_state(**GOOD, role="host")
+    until(lambda: app.asked().count("keep") >= 3, 20)  # tried again by itself
+    (app.folder / "keep-fails.txt").unlink()
+    again.wait(lambda e: e["event"] == "adopted")
+    assert again.quit() == 0
+    assert "give-back" not in app.asked() and not old.serves() and entry.exists()
+    assert not json.loads((app.folder / "old-tasks.json").read_text())["pending"]
+    assert not (app.folder / "old-tasks.good").exists()
+
+
 @pytest.mark.parametrize("how", ["killed", "quit"])
 def test_an_old_hub_comes_back_when_the_app_ends_before_it_is_ready(fresh, old_hub, gui, how, entry):
     if how == "quit":
@@ -754,6 +757,7 @@ def member(gui, tmp_path):
                 self.send_response(200)
                 self.end_headers()
                 self.wfile.write((folder / f"{name}.api").read_bytes())
+            do_POST = do_GET
 
             def log_message(self, *a):
                 pass
@@ -817,6 +821,42 @@ def test_another_hub_at_the_known_address_never_gets_the_key(member):
     (hub / "asked").write_text("")
     until(lambda: "/v1/hub" in (hub / "asked").read_text(), 20)
     time.sleep(3)
+    assert "Bearer" not in (hub / "asked").read_text()
+
+
+def test_a_member_opens_the_hub_in_the_browser_logged_in(member):
+    app, _, hub = member()
+    (hub / "login-code.api").write_text('{"code": "one-time_C0de", "expires_in": 60}')
+    saved = json.loads((app.folder / "hub.json").read_text())
+    page = f"http://127.0.0.1:{int(saved['url'].rsplit(':', 1)[1]) + 1}/"
+    app.command("open")
+    until(app.browser)
+    assert app.browser() == [page + "#code=one-time_C0de"]
+    assert f"/v1/admin/login-code Bearer {KEY}" in (hub / "asked").read_text()
+    assert not any(KEY in (r["CommandLine"] or "") for r in descendants(app.process.pid, ""))
+    assert not any(KEY.encode() in f.read_bytes() for f in (app.folder / "logs").glob("*"))
+    (hub / "login-code.api").write_text('{"error": {"code": 404}}')  # a hub from before this: its page asks
+    app.command("open")
+    until(lambda: len(app.browser()) == 2)
+    assert app.browser()[1] == page
+
+
+def test_a_false_hub_that_copies_the_id_gets_no_key(member):
+    """What answers at the saved address says all that the real hub says, but does not have its certificate."""
+    app, _, hub = member()
+    (hub / "login-code.api").write_text('{"code": "x"}')
+    (app.folder / "no-hub.txt").touch()
+    time.sleep(2)  # what was asked before that is over
+    (hub / "asked").write_text("")
+    before = app.asked().count("find-hub")
+    app.command("open")
+    dialog = until(lambda: windows(app.process.pid).get("dialog") or app.browser())
+    assert app.browser() == []
+    text = ctypes.create_unicode_buffer(500)
+    u32.GetDlgItemTextW(W.HWND(dialog), 0xFFFF, text, 500)
+    assert "Không tìm thấy máy chủ của hub" in text.value and "không gửi key" in text.value
+    u32.PostMessageW(dialog, CLOSE, 0, 0)
+    until(lambda: app.asked().count("find-hub") >= before + 3, 30)  # the page "Máy này" asked too
     assert "Bearer" not in (hub / "asked").read_text()
 
 
@@ -909,3 +949,31 @@ def test_the_old_host_tells_that_it_was_replaced(gui, tmp_path):
     app = gui("host", "--autostart", plan={"newer": ""})
     app.wait_state(role="worker", tray="good")
     u32.PostMessageW(until(lambda: windows(app.process.pid).get("dialog")), CLOSE, 0, 0)
+
+
+def modules(pid):
+    """The programs and libraries a process has loaded."""
+    script = f"[Console]::OutputEncoding = [Text.Encoding]::UTF8; (Get-Process -Id {pid}).Modules.FileName"
+    out = subprocess.run(["powershell", "-NoProfile", "-Command", script], capture_output=True).stdout
+    return [Path(line) for line in out.decode().splitlines()]
+
+
+def test_no_library_is_loaded_from_the_apps_folder(gui, tmp_path):
+    """The user can write there, and the firewall step runs the same program with administrator rights. All libraries
+    of a running app, with its window open, lie next to the program: real ones, so that each would work."""
+    first = gui()
+    first.wait_state(**GOOD)
+    until(lambda: asked(first, "/seen"))
+    system = Path(os.environ["SystemRoot"], "System32")
+    loaded = {m for m in modules(first.process.pid) if m.suffix.lower() == ".dll" and m.parent == system}
+    assert first.quit() == 0 and len(loaded) > 40
+    folder = tmp_path / "installed"
+    folder.mkdir()
+    exe = Path(shutil.copy2(shell.EXE, folder / "app.exe"))
+    for library in loaded:
+        shutil.copy2(library, folder)
+    app = gui(exe=exe)
+    app.wait_state(**GOOD)
+    until(lambda: len(asked(app, "/seen")) == 2)  # the web view works
+    ours = [m.name for m in modules(app.process.pid) if m.parent == folder]
+    assert ours == ["app.exe"]

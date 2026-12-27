@@ -30,6 +30,8 @@ const REPLACED: &str = "Một máy khác trong hub đã thành máy chủ. Máy 
     và model ở đây vẫn dùng được.";
 /// An adopted hub that is not ready by then gives way to the old one again.
 const TRIAL: u64 = 60;
+/// How long until `keep` is tried again.
+const KEEP_AGAIN: Duration = Duration::from_secs(5);
 const GIVEN_BACK: &str = "AI Hub chưa chạy thay hub cũ được, nên hub cũ đã được bật lại như trước. \
     Mở thư mục nhật ký để xem chi tiết.";
 const NOT_GIVEN_BACK: &str =
@@ -163,7 +165,8 @@ pub struct Runner {
     since: Instant, // when `hub` was made
     flips: usize,   // role changes in a row that came quickly
     role: Option<String>,
-    trial: Option<Instant>, // until when an adopted hub has to be ready
+    trial: Option<Instant>, // until when an adopted hub has to be ready; then when to try `keep` again
+    good: bool,             // it did get ready: never given back, whatever happens to `keep`
     promoting: bool,        // this machine is becoming the host: its files change, so nothing starts or ends meanwhile
     refused: Option<Refusal>,
     changing: Arc<Mutex<()>>, // held by a page while it writes the hub's files
@@ -198,6 +201,7 @@ impl Runner {
             flips: 0,
             role: None,
             trial: None,
+            good: false,
             promoting: false,
             refused: None,
             changing: Arc::default(),
@@ -240,6 +244,9 @@ impl Runner {
             if !self.options.autostart {
                 let _ = self.send.send(Input::Do(Command::Open));
             }
+        }
+        if self.paths.good_mark().exists() {
+            (self.trial, self.good) = (Some(Instant::now()), true);
         }
         self.start(None);
         self.listen_to_stdin(); // only now: a pairing code on stdin was for `start`
@@ -300,7 +307,7 @@ impl Runner {
             return self.give_back(); // it did not get ready, or the app ended before that was known
         }
         self.start_role(before);
-        if self.hub.is_none() && self.trial.take().is_some() {
+        if self.hub.is_none() && !self.good && self.trial.take().is_some() {
             self.give_back();
         }
     }
@@ -349,14 +356,24 @@ impl Runner {
         if hub.stopping.is_some() {
             return;
         }
-        if hub.health(now) == Health::Good {
-            self.trial = None;
+        if self.good && now < until {
+            return;
+        }
+        if self.good || hub.health(now) == Health::Good {
+            self.good = true;
+            let mark = self.paths.good_mark(); // for the next start, if this one cannot do it
+            let _ = std::fs::write(&mark, "");
             match self.ask("keep", json!({})) {
                 Ok(_) => {
+                    (self.trial, self.good) = (None, false);
+                    let _ = std::fs::remove_file(mark);
                     self.autostart.iter().for_each(Autostart::keep);
                     self.say(json!({"event": "adopted"}));
                 }
-                Err(why) => self.log.note(&why.text),
+                Err(why) => {
+                    self.log.note(&why.text);
+                    self.trial = Some(Instant::now() + KEEP_AGAIN);
+                }
             }
         } else if now >= until || hub.has_failed() {
             self.trial = None;
@@ -366,7 +383,7 @@ impl Runner {
 
     /// A page may be switching the old hub off right now: then what it leaves counts.
     fn left_half_way(&self) -> bool {
-        self.paths.is_trial() && {
+        !self.good && self.paths.is_trial() && {
             let _done = self.changing.lock().unwrap_or_else(|e| e.into_inner());
             self.paths.is_trial()
         }
@@ -601,6 +618,7 @@ impl Runner {
             Input::Do(Command::Promote) => self.promote(),
             Input::Do(Command::Adopted) => {
                 if self.hub.is_none() {
+                    self.good = false;
                     self.trial = Some(now + Duration::from_secs(self.shipped.trial_seconds.unwrap_or(TRIAL)));
                     self.start(None);
                 }

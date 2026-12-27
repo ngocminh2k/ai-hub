@@ -17,21 +17,21 @@ Kế hoạch nằm ở `KE-HOACH.md`, spec và danh sách việc ở `openspec/c
 - Cài, gỡ, chuyển model; chat, trả chữ dần, embedding (Đ2 3.x, 4.1–4.4, 4.6, 4.7).
 - Rà bảo mật phần cài và chạy model, đã sửa hai lỗi tìm được (Đ2 6.1).
 - Ứng dụng Windows: chọn vai trò, gõ mã, "Máy này", thay máy chủ, tường lửa, nhận hub cũ. Bộ cài đã dựng được, chưa cài thử ở đâu.
+- Rà bảo mật ứng dụng (Đ1 5.2): bảy lỗi đã sửa, một ghi thành giới hạn đã biết trong `design.md`. Bộ cài đã dựng lại sau khi sửa.
+- Lỗi chat bị treo khi chuyển model đi rồi về ngay: đã sửa, 40 trên 40 lần chạy lại đều qua.
+- `setup.bat`, `setup.command`, `release.json` (Đ1 4.3): xong trên Windows, chưa chạy trên Mac.
 
 ## Đang dở
 
-- **Rà bảo mật ứng dụng (Đ1 5.2)** tìm được hai lỗi nặng và sáu lỗi nhẹ hơn, đang sửa. Chưa đẩy nhánh và chưa phát bộ cài trước khi sửa xong. Bộ cài đã dựng là bản trước khi sửa, phải dựng lại.
-
-Lỗi chat bị treo khi chuyển model đi rồi về ngay đã sửa: 40 trên 40 lần chạy lại đều qua.
+Không có gì dở. Các bước 1 và 2 dưới đây chờ chủ dự án đồng ý.
 
 ## Làm tiếp theo thứ tự
 
-1. Sửa xong các lỗi bảo mật ở trên, chạy lại toàn bộ test, dựng lại bộ cài.
-2. Đẩy nhánh để GitHub Actions chạy `tests.yml` và `desktop.yml`: lần đầu có kết quả trên Mac.
-3. Đưa bản mới lên hub thật, cài thử một model nhỏ trên GPU.
-4. Thử tay bộ cài trên một máy Windows khác: UAC đồng ý và từ chối, SmartScreen, máy chưa có WebView2, nâng cấp, gỡ, nhận hub đang chạy bằng tác vụ thật.
-5. README và `release.json` (Đ1 4.2, 4.3), đo trên hai máy (Đ2 4.5).
-6. Công thức model nhạc (Đ2 7.x), rồi Flow và Muse trong `services/flow/` (Đ3).
+1. Đẩy nhánh để GitHub Actions chạy `tests.yml` và `desktop.yml`: lần đầu có kết quả trên Mac.
+2. Đưa bản mới lên hub thật, cài thử một model nhỏ trên GPU.
+3. Thử tay bộ cài trên một máy Windows khác: UAC đồng ý và từ chối, SmartScreen, máy chưa có WebView2, nâng cấp, gỡ, nhận hub đang chạy bằng tác vụ thật.
+4. README (Đ1 4.2), đo trên hai máy (Đ2 4.5).
+5. Công thức model nhạc (Đ2 7.x), rồi Flow và Muse trong `services/flow/` (Đ3).
 
 ## Phải nhớ
 

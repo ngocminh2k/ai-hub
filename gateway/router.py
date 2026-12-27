@@ -8,13 +8,14 @@ A chat or an embedding for a model that the hub installed goes to its machine (h
 /v1/queue shows what runs and waits, without what is in it.
 /v1/hub says which hub this is, keyless. /v1/machines and /v1/admin/machines/{id} list and change the machines.
 /v1/admin/invite opens, shows and cancels the invite of a new machine (port 8132, on every network card).
+/v1/admin/login-code gives a one-time code, for which /v1/login gives the page the key: the only answer with a key.
 Only loopback, LAN and Tailscale sources are served. Every answer names the hub in X-AI-Hub.
 The one exception to "as is": muse-studio's /v1/media links in image and video answers get the address the client
 called, when that is a known name of this machine (or listed in AI_ROUTER_HOSTS), else the connection's address.
 Env: AI_GATEWAY_HOST/PORT (as d3_gateway) AI_ROUTER_HOSTS AI_ROUTER_KEY_FILE AI_ROUTER_MUSE_ENV AI_ROUTER_9ROUTER_URL
      AI_ROUTER_MUSE_URL AI_ROUTER_TIMEOUT (900 s). AI_HUB_LAN=0: no invites, except with
-     AI_HUB_HEADLESS_PAIR_PORT, then on loopback at that port. Never logs or returns a key."""
-import asyncio, contextlib, errno, hmac, html, http.client, ipaddress, json, os, re, socket, statistics, sys, tempfile, threading
+     AI_HUB_HEADLESS_PAIR_PORT, then on loopback at that port. Never logs a key."""
+import asyncio, contextlib, errno, hmac, html, http.client, ipaddress, json, os, re, secrets, socket, statistics, sys, tempfile, threading
 import time, uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path, PurePath
@@ -84,6 +85,8 @@ ROUTES = [(m.split(), re.compile(p), to) for m, p, to in (
     ("GET", r"/v1/machines", "machines"),
     ("PATCH", rf"/v1/admin/machines/{ID}", "machine"),
     ("POST GET DELETE", r"/v1/admin/invite", "invite"),
+    ("POST", r"/v1/admin/login-code", "login_code"),
+    ("POST", r"/v1/login", "login"),
     ("GET", r"/v1/models", "catalog"),
     ("POST", r"/v1/files", "files"),
     ("POST", r"/v1/jobs", "jobs"),
@@ -107,6 +110,8 @@ MACHINE_ID = d3_gateway.MACHINE_ID  # 32 hex digits, as every id in the hub
 SERVICES = ("9router", "muse-studio")  # sources that are installed separately, or not at all
 _seen_lock = threading.Lock()
 _invite, _invite_lock = None, threading.Lock()  # the last invite asked for here
+CODE_TTL, MAX_CODES = 60, 8
+_codes, _codes_lock, _clock = {}, threading.Lock(), time.monotonic  # one-time login codes: {code: when it ends}
 NAMES_TTL = 60  # core.addresses() runs tailscale
 _names = None  # (when, the addresses and names of this machine for other machines)
 
@@ -569,6 +574,20 @@ def _invite_state(i):
     return out
 
 
+def _new_code():
+    with _codes_lock:
+        while len(_codes) >= MAX_CODES:
+            del _codes[next(iter(_codes))]  # the oldest
+        code = secrets.token_urlsafe(16)
+        _codes[code] = _clock() + CODE_TTL
+        return code
+
+
+def _use_code(code):
+    with _codes_lock:
+        return _clock() < _codes.pop(code, 0)
+
+
 PAGE = """<!doctype html>
 <html lang="vi">
 <head>
@@ -603,8 +622,9 @@ class H(d3_gateway.H):
     do_HEAD = do_POST = do_PUT = do_PATCH = do_DELETE = do_OPTIONS = do_GET
 
     def end_headers(self):
-        # an answer can hold the code of an invite; what is installed changes any moment
-        if getattr(self, "path", "").startswith(("/v1/admin/invite", "/v1/admin/models", "/v1/admin/hf-token")):
+        # an answer can hold a code or the key; what is installed changes any moment
+        if getattr(self, "path", "").startswith(("/v1/admin/invite", "/v1/admin/models", "/v1/admin/hf-token",
+                                                 "/v1/admin/login-code", "/v1/login")):
             self.send_header("Cache-Control", "no-store")
         if hub := identity.hub_id():
             self.send_header("X-AI-Hub", hub)
@@ -693,6 +713,25 @@ class H(d3_gateway.H):
             return self._fail(503, f"ai hub unreachable: {type(e.__cause__ or e).__name__}", reason=reason)
         mid = str(out.get("machine_id", ""))  # the machine that did the work
         self._send(code, out, {"X-AI-Machine": mid} if MACHINE_ID.fullmatch(mid) else None)
+
+    def _login_code(self):
+        n = self._length() or 0
+        if 0 < n <= MAX_BODY:
+            self.rfile.read(n)  # nothing is asked for in a body
+        self._send(201, {"code": _new_code(), "expires_in": CODE_TTL})
+
+    def _login(self):
+        n = self._length()
+        if n is None or n > 4096:
+            return self._refuse(422, "send a small JSON body with its Content-Length", reason="bad_request")
+        try:
+            code = json.loads(self.rfile.read(n))["code"]
+            assert isinstance(code, str)
+        except (ValueError, KeyError, TypeError, AssertionError, RecursionError):
+            return self._fail(422, "body must be a JSON object with a string 'code'", reason="bad_request")
+        if not _use_code(code):
+            return self._fail(403, "the code was used before or is too old", reason="bad_code")
+        self._send(200, {"key": KEY})
 
     def _invite(self):
         n = self._length() or 0
@@ -815,10 +854,20 @@ class H(d3_gateway.H):
         given = (auth[7:] if auth.startswith("Bearer ") else "", self.headers.get("x-api-key", ""))
         return any([hmac.compare_digest(g.encode(), KEY.encode()) for g in given])
 
+    def _is_foreign(self):
+        """Sent by a page that is not the hub's own. Programs send no Origin. Not compared with Host alone: that is
+        the attacker's name too when it was made to point here."""
+        origin = self.headers.get("Origin")
+        own = base_url(self.headers.get_all("Host") or [], self.connection.getsockname()) if origin is not None else ""
+        # the part after //: a proxy in front may speak https
+        return origin is not None and origin.partition("//")[2].lower() != own.partition("//")[2].lower()
+
     def _route(self):
         if not is_near(self.client_address[0]):
             return self._refuse(403, "the hub serves this machine, the LAN and Tailscale only",
                                 reason="not_local_network")
+        if self.command == "POST" and self.path in ("/v1/systemone", "/v1/login") and self._is_foreign():
+            return self._refuse(403, "a web page of another address may not ask this", reason="foreign_origin")
         if self.command == "POST" and self.path == "/v1/systemone":
             return super().do_POST()
         if self.command == "GET" and self.path == "/health":
@@ -836,11 +885,16 @@ class H(d3_gateway.H):
         if to == "hub":
             return self._send(200, {"hub_id": identity.hub_id(), "name": socket.gethostname(),
                                     "version": identity.VERSION, **handover.about()})
+        if to == "login":
+            return self._login()
         if not path.startswith("/v1/media/") and not self._has_key():
             return self._refuse(401, "bad or missing router key: see GET /docs",
-                                reason="bad_key" if to in ("machines", "machine", "invite", "models_admin") else None)
+                                reason="bad_key" if to in ("machines", "machine", "invite", "login_code",
+                                                              "models_admin") else None)
         if to == "invite":
             return self._invite()
+        if to == "login_code":
+            return self._login_code()
         if to == "models_admin":
             return self._models_admin()
         if to == "machines":

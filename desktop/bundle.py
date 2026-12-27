@@ -24,9 +24,9 @@ def layout(out, platform):
 
 
 def app_files(root=ROOT):
-    """The files of APP that git tracks or would add: nothing ignored, so nothing private that lies around."""
-    out = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--cached", "--others", "--exclude-standard",
-                          "--", *APP], capture_output=True, check=True, timeout=30).stdout.decode()
+    """The files of APP that git tracks: nothing private, or not ready, that lies around."""
+    out = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--cached", "--", *APP], capture_output=True,
+                         check=True, timeout=30).stdout.decode()
     return sorted(n for n in set(out.split("\0"))
                   if n and (Path(root) / n).is_file() and not {"__pycache__", "tests"} & set(n.split("/")))
 

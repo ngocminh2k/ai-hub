@@ -3,7 +3,7 @@ Env: AI_GATEWAY_HOST (127.0.0.1) AI_GATEWAY_PORT (8131) AI_GATEWAY_KEY (optional
      AI_GATEWAY_INLINE_MAX (12000000 bytes) AI_GATEWAY_CAP (d3; test knob)
      AI_GATEWAY_MAX_INFLIGHT (3; above this -> 429 + Retry-After, no waiting; only while a machine with an old worker
      serves D3: hub/line.py has the limits of the lines, for each program). Never logs/returns the NATS token."""
-import asyncio, base64, contextlib, hmac, json, os, re, sys, tempfile, threading, time
+import asyncio, base64, contextlib, hmac, json, os, re, socket, sys, tempfile, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -208,6 +208,11 @@ class Server(ThreadingHTTPServer):
     # on Windows reuse would let a second copy bind the port and never get a request; elsewhere it only means that the
     # port is free again at once after a restart
     allow_reuse_address = os.name != "nt"
+    def server_bind(self):
+        if os.name == "nt":  # else another program can bind one address of our port and gets its requests, and the key
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
     request_queue_size = 64  # of 5, the default, a tenth request at the same moment waits half a second to get in
 
 

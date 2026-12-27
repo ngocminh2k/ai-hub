@@ -67,6 +67,26 @@ impl Desk {
         }
         Ok(done)
     }
+
+    /// The router of the hub this member belongs to. The machine at that address has just shown the hub's
+    /// certificate, so it may get the key. What /v1/hub says is no proof: anybody can say the same.
+    fn proven_hub(&self) -> Answer<String> {
+        let found = self.ask("find-hub", json!({}))?;
+        let port = router_port(&self.paths).ok_or_else(|| Refusal::new("error", "no port for the router"))?;
+        Ok(format!("{}:{port}", found["address"].as_str().unwrap_or_default()))
+    }
+
+    /// The hub's page on the host, logged in. A browser gets its address as a process argument and keeps it in its
+    /// history, so there is a one-time code in it, never the key.
+    pub fn hub_page(&self) -> Answer<String> {
+        let (address, key) = (self.proven_hub()?, key(&self.paths));
+        let said = Some(key).filter(|key| !key.is_empty());
+        let said = said.and_then(|key| request("POST", &address, "/v1/admin/login-code", &key)).unwrap_or_default();
+        let safe = |code: &&str| code.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b));
+        // without a code, from a hub that is older than this app, the page asks for the key
+        let login = said["code"].as_str().filter(safe).map(|code| format!("#code={code}"));
+        Ok(format!("http://{address}/{}", login.unwrap_or_default()))
+    }
 }
 
 /// Runs what may take a while where it holds nothing up.
@@ -127,8 +147,8 @@ async fn facts(desk: State<'_, Desk>) -> Answer<Value> {
     aside(desk, |desk| {
         let id = worker(&desk.paths)["machine_id"].clone();
         let Some((address, hub)) = hub_now(&desk).filter(|_| id.is_string()) else { return Value::Null };
-        let key = std::fs::read_to_string(desk.paths.state.join("router-key.txt")).unwrap_or_default();
-        let get = |path| get(&address, path, key.trim_start_matches('\u{feff}').trim()).unwrap_or_default();
+        let key = key(&desk.paths);
+        let get = |path| get(&address, path, &key).unwrap_or_default();
         let of_this = |list: &Value, name: &str| -> Option<Value> {
             list.as_array()?.iter().find(|row| row[name] == id).cloned()
         };
@@ -213,6 +233,7 @@ async fn adopt(auto: State<'_, Autostart>, desk: State<'_, Desk>, models_dir: St
             if !auto.take() {
                 return Err(Refusal::new("no_autostart", "the hub would be gone after the next start of the PC"));
             }
+            let _ = std::fs::remove_file(desk.paths.good_mark()); // of an earlier one
             let done = desk
                 .ask("take-over", json!({"models_dir": models_dir}))
                 .and_then(|done| ports_are_free(&desk.paths, 15).map(|()| done));
@@ -363,18 +384,35 @@ fn hub_now(desk: &Desk) -> Option<(String, Value)> {
             let hub = get(&address, "/v1/hub", "")?;
             Some((address, hub))
         }
-        Some("worker") => hub_of(&desk.paths),
+        Some("worker") => {
+            let address = desk.proven_hub().ok()?;
+            let hub = get(&address, "/v1/hub", "")?;
+            (hub["hub_id"] == desk.paths.hub()["hub_id"]).then_some((address, hub))
+        }
         _ => None,
     }
 }
 
+fn key(paths: &Paths) -> String {
+    let key = std::fs::read_to_string(paths.state.join("router-key.txt")).unwrap_or_default();
+    key.trim_start_matches('\u{feff}').trim().into()
+}
+
+/// Of a member's hub. --port-base: the router's port comes after that of NATS.
+fn router_port(paths: &Paths) -> Option<u16> {
+    if paths.nats_port() == 4222 {
+        Some(paths.router_port)
+    } else {
+        paths.nats_port().checked_add(1)
+    }
+}
+
 /// The hub this member belongs to: (address of its router, what /v1/hub says there). An address that is another
-/// machine's now is passed over, so it never gets the key.
+/// machine's now is passed over. Only a claim: before the key is sent, see `proven_hub`.
 pub fn hub_of(paths: &Paths) -> Option<(String, Value)> {
     let saved = paths.hub();
     let id = saved["hub_id"].as_str()?;
-    // --port-base: the router's port comes after that of NATS
-    let port = if paths.nats_port() == 4222 { paths.router_port } else { paths.nats_port().checked_add(1)? };
+    let port = router_port(paths)?;
     let known = saved["addrs"].as_array().into_iter().flatten();
     let mut hosts = [&saved["ip"]].into_iter().chain(known).filter_map(Value::as_str);
     hosts.find_map(|host| {
@@ -384,8 +422,12 @@ pub fn hub_of(paths: &Paths) -> Option<(String, Value)> {
     })
 }
 
-/// GET, as HTTP/1.0: the answer ends with the connection. Not curl: a key would be among its arguments.
 fn get(address: &str, path: &str, key: &str) -> Option<Value> {
+    request("GET", address, path, key)
+}
+
+/// Without a body, as HTTP/1.0: the answer ends with the connection. Not curl: a key would be among its arguments.
+fn request(method: &str, address: &str, path: &str, key: &str) -> Option<Value> {
     if key.bytes().any(|b| b.is_ascii_control()) {
         return None;
     }
@@ -394,11 +436,11 @@ fn get(address: &str, path: &str, key: &str) -> Option<Value> {
     stream.set_read_timeout(Some(Duration::from_secs(10))).ok()?;
     let login = if key.is_empty() { String::new() } else { format!("Authorization: Bearer {key}\r\n") };
     // in one piece: a server may answer and close after the first
-    stream.write_all(format!("GET {path} HTTP/1.0\r\nHost: {address}\r\n{login}\r\n").as_bytes()).ok()?;
+    stream.write_all(format!("{method} {path} HTTP/1.0\r\nHost: {address}\r\n{login}\r\n").as_bytes()).ok()?;
     let mut answer = Vec::new();
     stream.take(8 << 20).read_to_end(&mut answer).ok()?;
     let body = answer.windows(4).position(|w| w == b"\r\n\r\n")? + 4;
-    let ok = answer.split(|b| *b == b' ').nth(1)? == b"200";
+    let ok = answer.split(|b| *b == b' ').nth(1)?.starts_with(b"2");
     serde_json::from_slice(&answer[body..]).ok().filter(|_| ok)
 }
 

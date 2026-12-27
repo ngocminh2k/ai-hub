@@ -1,12 +1,9 @@
 //! The tray and the window. Called from the runner's thread only: making a window on the main one can hang Windows.
 
-use std::io::{Read, Write};
-use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use tauri::image::Image;
 use tauri::menu::{CheckMenuItemBuilder, Menu, MenuItemBuilder};
@@ -16,12 +13,16 @@ use tauri::{include_image, AppHandle, Manager, Url, WebviewUrl, WebviewWindow, W
 
 use crate::autostart::Autostart;
 use crate::config::{Paths, Shipped};
+use crate::pages::Desk;
 use crate::procs;
 use crate::run::{menu, Command, Input, Shown};
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 const PAGES: &str = if cfg!(windows) { "http://tauri.localhost" } else { "tauri://localhost" };
+const NOT_FOUND: &str =
+    "Không tìm thấy máy chủ của hub ở các địa chỉ đã lưu, nên AI Hub chưa mở trang và không gửi key \
+    đi đâu cả. Kiểm tra máy chủ đang bật và hai máy cùng mạng nhà hoặc Tailscale, rồi thử lại.";
 
 pub struct Ui {
     app: AppHandle,
@@ -286,20 +287,20 @@ impl Ui {
         outside(&self.opener, target)
     }
 
-    /// The hub's page on the host, logged in. A browser gets its address as a process argument, where the key must
-    /// not be: it gets a one-time address of ours instead, which sends it on.
+    /// The hub's page on the host, in the browser. Aside: finding the host can take seconds.
     fn open_in_browser(&self) -> Result<()> {
-        let hub: serde_json::Value = serde_json::from_slice(&std::fs::read(self.state.join("hub.json"))?)?;
-        let url: Url = hub["url"].as_str().ok_or("hub.json has no url")?.parse()?;
-        // an address if one is known: names in .local are slow or unknown in some browsers
-        let known = hub["ip"].as_str().or(hub["addrs"][0].as_str());
-        let host = known.or(url.host_str()).ok_or("hub.json has no host")?;
-        let target: Url = format!("http://{host}:{}/{}", self.port, login(&self.state)).parse()?;
-        let listener = TcpListener::bind(("127.0.0.1", 0))?;
-        let path = format!("/{:032x}", nonce());
-        let once = format!("http://{}{path}", listener.local_addr()?);
-        std::thread::spawn(move || forward(&listener, &path, &target));
-        self.open_outside(&once)
+        let (desk, opener) = (self.app.state::<Desk>().inner().clone(), self.opener.clone());
+        std::thread::spawn(move || {
+            let failed = match desk.hub_page() {
+                Ok(page) => outside(&opener, &page).err().map(|e| e.to_string()),
+                Err(why) if why.reason == "not_found" => Some(NOT_FOUND.into()),
+                Err(why) => Some(why.text),
+            };
+            if let Some(text) = failed {
+                procs::tell(&text, false);
+            }
+        });
+        Ok(())
     }
 }
 
@@ -357,38 +358,6 @@ fn outside(opener: &[String], target: &str) -> Result<()> {
     Ok(())
 }
 
-/// Random enough to not be guessed within its minute: the standard library's hash keys come from the system.
-fn nonce() -> u128 {
-    use std::hash::{BuildHasher, RandomState};
-    let half = || u128::from(RandomState::new().hash_one(std::time::SystemTime::now()));
-    half() << 64 | half()
-}
-
-/// Answers the one request for `path` with the way to `target`, for at most a minute.
-fn forward(listener: &TcpListener, path: &str, target: &Url) {
-    let deadline = std::time::Instant::now() + Duration::from_secs(60);
-    let _ = listener.set_nonblocking(true);
-    while std::time::Instant::now() < deadline {
-        let Ok((mut client, _)) = listener.accept() else {
-            std::thread::sleep(Duration::from_millis(100));
-            continue;
-        };
-        let _ = client.set_nonblocking(false);
-        let _ = client.set_read_timeout(Some(Duration::from_secs(2)));
-        let mut request = [0; 2048];
-        let size = client.read(&mut request).unwrap_or(0);
-        if request[..size].starts_with(format!("GET {path} ").as_bytes()) {
-            let _ = write!(
-                client,
-                "HTTP/1.1 302 Found\r\nLocation: {target}\r\nCache-Control: no-store\r\n\
-                 Referrer-Policy: no-referrer\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-            );
-            return;
-        }
-        let _ = client.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
-    }
-}
-
 fn icon(tray: &str) -> Image<'static> {
     match tray {
         "good" => include_image!("icons/tray-good.png"),
@@ -431,23 +400,5 @@ mod tests {
         std::fs::write(folder.join("router-key.txt"), "\u{feff}a&b #1\r\n").unwrap();
         assert_eq!(login(&folder), "#key=a%26b%20%231");
         std::fs::remove_dir_all(folder).unwrap();
-    }
-
-    #[test]
-    fn the_browser_is_sent_on_once() {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = listener.local_addr().unwrap();
-        let target: Url = "http://10.0.0.2:8131/#key=k".parse().unwrap();
-        let server = std::thread::spawn(move || forward(&listener, "/secret", &target));
-        let get = |path: &str| {
-            let mut s = std::net::TcpStream::connect(address).unwrap();
-            write!(s, "GET {path} HTTP/1.1\r\n\r\n").unwrap();
-            let mut answer = String::new();
-            s.read_to_string(&mut answer).unwrap();
-            answer
-        };
-        assert!(!get("/other").contains("key"));
-        assert!(get("/secret").contains("Location: http://10.0.0.2:8131/#key=k\r\n"));
-        server.join().unwrap(); // gone after the one answer
     }
 }

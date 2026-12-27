@@ -699,6 +699,128 @@
     }
    }
   },
+  "/v1/admin/login-code": {
+   "post": {
+    "tags": [
+     "Chung"
+    ],
+    "operationId": "createLoginCode",
+    "summary": "Xin một mã để mở trang quản lý đã đăng nhập sẵn, ở /#code=<mã>",
+    "responses": {
+     "201": {
+      "description": "Mã, dùng được một lần",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "code": {
+           "type": "string"
+          },
+          "expires_in": {
+           "type": "integer",
+           "description": "Số giây mã còn dùng được"
+          }
+         }
+        },
+        "example": {
+         "code": "<22 ký tự>",
+         "expires_in": 60
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Sai hoặc thiếu key của router (reason bad_key)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "Địa chỉ gọi không thuộc máy chủ, LAN hay Tailscale (reason not_local_network)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/login": {
+   "post": {
+    "tags": [
+     "Chung"
+    ],
+    "operationId": "useLoginCode",
+    "summary": "Đổi mã dùng một lần lấy key; trang quản lý tự gọi",
+    "security": [],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "code": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "code"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Key của hub",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "key": {
+           "type": "string"
+          }
+         }
+        },
+        "example": {
+         "key": "<key>"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "bad_code: mã đã dùng, hết hạn hoặc sai; foreign_origin: gọi từ trang web khác; not_local_network: địa chỉ gọi không thuộc máy chủ, LAN hay Tailscale",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "bad_request: thiếu code",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/v1/admin/models": {
    "get": {
     "tags": [
@@ -4748,6 +4870,16 @@
           "input_tokens": 120,
           "output_tokens": 0
          }
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "foreign_origin: gọi từ trang web khác; not_local_network: địa chỉ gọi không thuộc máy chủ, LAN hay Tailscale",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
         }
        }
       }

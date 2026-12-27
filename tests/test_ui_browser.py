@@ -134,6 +134,12 @@ def test_a_login_link(env):  # noqa: F811
     drive("login_link", env)
 
 
+def test_a_login_code(env):  # noqa: F811
+    """Mở AI Hub ở một máy tham gia: ứng dụng mở trang bằng mã dùng một lần"""
+    drive("login_code", env, new_code=lambda: json.loads(call(
+        env.port, "POST", "/v1/admin/login-code", None, {"Authorization": f"Bearer {router.KEY}"})[2])["code"])
+
+
 def test_machines_and_the_queue(env, fleet, monkeypatch):  # noqa: F811
     job = {"model": "qwen", "machine": None, "caller": "viet-truyen", "state": "waiting", "wait_seconds": 20,
            "seconds": 3, "cancellable": True}

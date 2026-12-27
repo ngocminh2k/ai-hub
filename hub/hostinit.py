@@ -1,7 +1,7 @@
 """What the desktop app asks of this machine (`python -m hub app <verb>`): make a new hub (init), take over one set
 up by hand (adopt), pair, and change worker.json. The two hub verbs are separate on purpose: host-setup may edit
 nats.conf and replace the certificate, which unpairs every machine. adopt never writes a file that exists."""
-import errno, json, os, re, secrets, shutil, ssl, subprocess, tempfile, uuid
+import asyncio, errno, json, os, re, secrets, shutil, ssl, subprocess, tempfile, uuid
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -342,6 +342,23 @@ def pair(code, models_dir, host=None, port=pairing.PAIR_PORT, replace=False):
     return hub
 
 
+async def _find_hub():
+    hub = core.hub_record()
+
+    async def shown(ip):
+        nc, alive = await core.open_at(ip)
+        if nc:
+            await nc.close()
+        return ip if alive else None
+    # the name only when no address is left: looking it up can take seconds
+    for names in ([hub.get("ip"), *core._hosts(hub.get("addrs"))], [urlsplit(hub["url"]).hostname]):
+        ips = await asyncio.gather(*(asyncio.to_thread(core._lookup, n) for n in core._hosts(names)))
+        for done in asyncio.as_completed([shown(ip) for ip in dict.fromkeys(ips) if ip]):
+            if ip := await done:
+                return ip
+    raise core.HubError("not_found", "no saved address shows the certificate of this machine's hub")
+
+
 def change(data):
     """The fields of worker.json a person may change; new_id: this is another machine than the one it was copied from."""
     changes = {}
@@ -440,6 +457,8 @@ VERBS = {
     "keep": lambda d: keep() or {},
     "pair": lambda d: {"hub": pair(d.get("code"), d.get("models_dir"), d.get("host"),
                                    d.get("port", pairing.PAIR_PORT), d.get("replace", False))},
+    # where the app may send the API key: /v1/hub can be copied, the certificate cannot
+    "find-hub": lambda d: {"address": asyncio.run(_find_hub())},
     "promote": lambda d: {"epoch": _handover().promote()},
     "check-host": lambda d: _handover().check_host() or {"role": status()["role"]},
     "set": lambda d: change(d) or {},

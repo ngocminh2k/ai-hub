@@ -325,6 +325,7 @@ Bước 2 xong mà bước 4 hỏng thì máy cũ đã dừng: màn hình nói r
 - [Chưa có máy Mac thật] → CI kiểm được cài, chạy, ghép và API. Khay, quyền mạng và GPU phải thử trên máy thật.
 - [Hub chỉ chạy sau khi người dùng đăng nhập Windows] → chấp nhận; ghi trong README. Dịch vụ hệ thống cần quyền quản trị và để sau.
 - [Ai có key thì làm được mọi việc, và key đi HTTP rõ trong LAN] → chấp nhận theo lựa chọn của chủ sản phẩm. Qua Tailscale thì đường truyền đã được mã hoá. README ghi: ở Wi-Fi công cộng chỉ dùng qua Tailscale. Lộ key thì tạo key mới và ghép lại phần mềm.
+- [Máy tham gia chỉ gửi key tới địa chỉ vừa đưa ra được chứng chỉ của hub. Kẻ đứng giữa trong LAN chuyển tiếp cổng NATS tới hub thật vẫn qua được bước này] → chấp nhận cùng lý do trên; bịt hẳn cần HTTPS cho router.
 - [Phần mềm đang giữ key ra lệnh nhầm vào đường quản trị] → các đường này tách riêng dưới `/v1/admin/`, thay đổi phải nêu `rev`, nên không gọi trúng do vô tình.
 - [Tailscale đổi dạng `status --json`] → chỉ đọc bốn trường (`Self.DNSName`, `Self.TailscaleIPs`, `Peer.*.TailscaleIPs`, `Peer.*.Online`); đọc hỏng thì coi như không có, gõ địa chỉ vẫn được.
 - [Mọi máy đã ghép dùng chung một token NATS, nên đọc được việc và giả được nhịp báo của nhau] → chấp nhận: máy đã ghép là máy được tin. NATS không cho giữ token chung và tách quyền cùng lúc (đã thử), nên tách sẽ buộc ghép lại mọi máy.

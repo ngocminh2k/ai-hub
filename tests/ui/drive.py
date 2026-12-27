@@ -288,6 +288,24 @@ def login_link():
     assert other.evaluate("[localStorage.length, sessionStorage.length]") == [0, 1]
 
 
+def login_code():
+    """Mở AI Hub ở một máy tham gia"""
+    code, own = hub("new_code()"), {"viewport": {"width": 1100, "height": 760}}
+    page = open_page(f"#code={code}", **own)
+    expect(page.locator("#headline h1")).to_have_text("Mọi thứ đang dùng được")
+    assert "code" not in page.url and page.evaluate("localStorage.getItem('aihub.key')") == KEY
+    page.evaluate(f"location.hash = 'code={code}'")  # used: whoever is logged in stays so
+    page.wait_for_timeout(300)
+    expect(page.locator("#app")).to_be_visible()
+    assert "code" not in page.url
+    page.goto("about:blank")
+    page.goto(f"{URL}#code={code}")
+    expect(page.locator("#app")).to_be_visible()
+    other = open_page(f"#code={code}", **own)
+    expect(other.locator("#login-message")).to_contain_text("Link này đã dùng rồi hoặc đã quá 60 giây")
+    assert "code" not in other.url and sent.count(("POST", "v1/login")) == 4
+
+
 def machines():
     """Two machines of one name, one offline, one with a copied id; rename, installs, queue and cancel."""
     page = open_page(f"#key={KEY}")

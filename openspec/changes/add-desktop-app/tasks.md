@@ -47,7 +47,7 @@ Task nào thêm đường dẫn API thì sửa luôn `docs/API.md`, `docs/openap
 ## 5. Kiểm và phát hành
 
 - [ ] 5.1 (đã viết, chưa chạy lần nào) Workflow `desktop.yml` trên `windows-2025` và `macos-15`: build, cài (`/S`; chép `.app` từ DMG), chạy `--headless`, gọi `/v1/models`, ghép một worker, giết vỏ, cài đè, gỡ, so lại cấu hình từng byte, phủ "Một file cài cho mỗi hệ máy". Action ghim theo SHA, quyền mặc định chỉ đọc, `cargo build --locked`; kiểm chứng: xanh trên cả hai
-- [ ] 5.2 Nhờ `security-reviewer` xem phần Rust, `hub/tools.py`, `hub/hostinit.py`, `bundle()` và phần quyền trong router; kiểm chứng: không còn lỗi mức CRITICAL hoặc HIGH
+- [x] 5.2 Nhờ `security-reviewer` xem phần Rust, `hub/tools.py`, `hub/hostinit.py`, `bundle()` và phần quyền trong router; kiểm chứng: không còn lỗi mức CRITICAL hoặc HIGH **Xong 28/12/2026: hai lỗi nặng và sáu lỗi nhẹ hơn; bảy lỗi đã sửa kèm test, một ghi thành giới hạn đã biết (chép ổ đĩa máy chủ)**
 - [ ] 5.3 Thử tay trên Windows thật, máy chưa có VC++ và tài khoản thường: SmartScreen, UAC đồng ý và từ chối, đăng nhập lại trong 60 giây, "Nhẹ khi không dùng"; kiểm chứng: có số đo và ảnh. Riêng mức bộ nhớ và CPU không đạt thì ghi lại, không chặn phát hành
 - [ ] 5.4 Cài lên máy chủ đang dùng thật, sau khi người dùng đồng ý; kiểm chứng: các máy, model và phần mềm cũ chạy như trước
 - [ ] 5.5 Thử bản Mac trên một Mac thật: khay, quyền mạng, tự chạy, số bộ nhớ GPU, ghép với Windows; kiểm chứng: có ảnh chụp. Chưa có Mac thì bản Mac ghi rõ là bản thử, không chặn bản Windows

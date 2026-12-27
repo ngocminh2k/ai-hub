@@ -540,8 +540,36 @@ async function login(candidate, remember) {
   enter(candidate);
 }
 
-/** Takes the key of a login link out of the address bar and uses it instead of any other. */
+function useKey(linked) {
+  if (linked === key) { show(); return; }
+  if (key) logout("", false);
+  forget();
+  localStorage.setItem(STORE, linked);
+  enter(linked);
+}
+
+/** The app's "Mở AI Hub": a code that gives the key once, so that the key is in no address and no history. */
+async function codeLogin(code) {
+  let message = "Không liên lạc được với AI Hub. Bấm Mở AI Hub lần nữa, hoặc nhập key.";
+  try {
+    const res = await fetch("/v1/login", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code }), signal: AbortSignal.timeout(10000) });
+    if (res.ok) return useKey((await res.json()).key);
+    message = "Link này đã dùng rồi hoặc đã quá 60 giây. Bấm Mở AI Hub lần nữa, hoặc nhập key.";
+  } catch { /* the message says it */ }
+  const known = key || stored();
+  if (!known) askKey(message);
+  else if (!key) enter(known);
+}
+
+/** Takes the code or the key of a login link out of the address bar and uses it instead of any other key. */
 function linkLogin() {
+  if (location.hash.startsWith("#code=")) {
+    const code = location.hash.slice(6);
+    history.replaceState(null, "", location.pathname + location.search);
+    codeLogin(code);
+    return true;
+  }
   const linked = keyOf(location.hash);
   if (linked === null) return false;
   history.replaceState(null, "", location.pathname + location.search);
@@ -549,11 +577,7 @@ function linkLogin() {
     if (!key) askKey("Link đăng nhập này không đúng. Chép lại link, hoặc nhập key.");
     return true;
   }
-  if (linked === key) { show(); return true; }
-  if (key) logout("", false);
-  forget();
-  localStorage.setItem(STORE, linked);
-  enter(linked);
+  useKey(linked);
   return true;
 }
 
@@ -593,8 +617,9 @@ $("filter").addEventListener("input", renderModels);
 window.addEventListener("hashchange", () => { if (!linkLogin() && key) show(true); });
 document.addEventListener("visibilitychange", () => (document.hidden ? clearTimeout(timer) : poll()));
 
-const saved = localStorage.getItem(STORE) || sessionStorage.getItem(STORE);
+const stored = () => localStorage.getItem(STORE) || sessionStorage.getItem(STORE);
 if (!linkLogin()) {
+  const saved = stored();
   if (saved) enter(saved);
   else askKey();
 }

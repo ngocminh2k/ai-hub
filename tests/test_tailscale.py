@@ -8,7 +8,7 @@ import pytest
 
 from fakes import free_port
 from tlshub import TOKEN, Impostor, make_hub, nats_server
-from hub import core, identity
+from hub import core, hostinit, identity
 
 REAL_HUB_DIR = core.hub_dir  # conftest replaces it in every test
 SELF = {"DNSName": "hubpc.tail0000.ts.net.", "TailscaleIPs": ["100.64.0.1", "fd7a:115c:a1e0::1"]}
@@ -185,6 +185,24 @@ def test_an_address_that_now_belongs_to_another_hub_never_gets_the_token(isolate
         paired(fake.port, "127.0.0.1", addrs=["127.0.0.2"])  # 127.0.0.1: the address the hub had
         with nats_server(conf, "127.0.0.2", fake.port):
             connect_once()
+    assert fake.clients and TOKEN.encode() not in fake.got
+
+
+def test_the_app_gets_the_address_that_shows_the_hubs_certificate(isolated_hub, paired, tmp_path):
+    """`hub app find-hub`, which the app asks before it sends the API key anywhere."""
+    other = tmp_path / "other"
+    other.mkdir()
+    make_hub(other, 1)
+    ctx = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+    ctx.load_cert_chain(other / "hub-cert.pem", other / "hub-key.pem")
+    with Impostor(ctx) as fake:
+        make_hub(isolated_hub, fake.port)
+        conf = second_address(isolated_hub, tmp_path / "moved", fake.port, "127.0.0.2")
+        paired(fake.port, "127.0.0.1", addrs=["127.0.0.2"])
+        with nats_server(conf, "127.0.0.2", fake.port):
+            assert hostinit.app("find-hub", b"{}") == {"ok": True, "address": "127.0.0.2"}
+        none = hostinit.app("find-hub", b"{}")
+    assert (none["ok"], none["reason"]) == (False, "not_found")
     assert fake.clients and TOKEN.encode() not in fake.got
 
 

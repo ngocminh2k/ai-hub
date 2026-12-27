@@ -1,5 +1,8 @@
 """firewall.ps1 over a double of Windows' own cmdlets. The step as the user meets it is in window_cases.py."""
+import ctypes
 import os
+import shutil
+import subprocess
 
 import pytest
 
@@ -38,3 +41,19 @@ def test_a_step_that_fails_half_way_leaves_no_rule(firewall):
     firewall.answer.write_text("broken")
     assert firewall.change("add").returncode == 1
     assert firewall.read() == []
+
+
+@pytest.mark.skipif(not shell.EXE.exists(), reason="build the app first: cargo build --locked")
+def test_the_step_loads_no_library_from_its_own_folder(tmp_path):
+    """The user can write there, and Windows runs the step with administrator rights. Here it runs without, and for an
+    action that does not exist. Files that are no libraries stand in for planted ones: trying one ends the program."""
+    exe = shutil.copy2(shell.EXE, tmp_path / "app.exe")
+    ctypes.windll.kernel32.SetErrorMode(3)  # inherited: no message on the screen
+
+    def step():
+        return subprocess.run([exe, "--firewall", "nothing"], timeout=30).returncode
+    assert step() == 78
+    for name in ("comctl32", "dwmapi", "iphlpapi", "msimg32", "bcryptprimitives", "uxtheme", "version", "cryptbase"):
+        (tmp_path / f"{name}.dll").write_bytes(b"planted")
+    (tmp_path / "app.exe.local").mkdir()  # an old way to send Windows to this folder
+    assert step() == 78

@@ -16,7 +16,9 @@ from pathlib import Path
 
 WINDOWS = os.name == "nt"
 ROOT = Path(__file__).resolve().parents[1]
-EXE = ROOT / "src-tauri" / "target" / "debug" / ("aihub-desktop.exe" if WINDOWS else "aihub-desktop")
+# AI_HUB_EXE: another build of it, such as the one in target/release
+EXE = Path(os.environ.get("AI_HUB_EXE") or
+           ROOT / "src-tauri" / "target" / "debug" / ("aihub-desktop.exe" if WINDOWS else "aihub-desktop"))
 
 HUB = r'''
 import json, os, sys, time, pathlib
@@ -76,7 +78,13 @@ elif verb == "give-back":
         (state / "tasks.txt").write_text("on")
         record.unlink()
     answer = {}
+elif verb == "find-hub":
+    if (state / "no-hub.txt").exists():
+        refuse("not_found")
+    answer = {"address": "127.0.0.1"}
 elif verb == "keep":
+    if (state / "keep-fails.txt").exists():
+        refuse("not_writable")
     record.write_text('{"v": 1, "pending": false}')
     answer = {}
 elif verb == "promote":

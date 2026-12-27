@@ -34,6 +34,7 @@ fn main() {
     }
     #[cfg(windows)]
     {
+        only_from_windows();
         let args: Vec<String> = std::env::args().skip(1).collect();
         if args.first().map(String::as_str) == Some("--firewall") {
             exit(firewall::step(args.get(1).map(String::as_str)));
@@ -66,6 +67,17 @@ fn main() {
         exit(Runner::new(options, paths, shipped, supervisor).run());
     }
     with_window(options, paths, shipped, supervisor);
+}
+
+/// Libraries that are asked for by name from now on come from System32, never from the program's folder, where the user
+/// can write. Those it is linked to are loaded before this: build.rs.
+#[cfg(windows)]
+fn only_from_windows() {
+    use windows_sys::Win32::System::LibraryLoader::{SetDefaultDllDirectories, LOAD_LIBRARY_SEARCH_SYSTEM32};
+    // SAFETY: takes a number and changes only this process.
+    if unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) } == 0 {
+        exit(1);
+    }
 }
 
 fn context(options: &Options, paths: &Paths) -> tauri::Context {

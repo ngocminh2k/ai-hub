@@ -356,3 +356,82 @@ def test_second_server_cannot_take_the_port():
         first.shutdown()
         first.server_close()
     d3_gateway.Server(("127.0.0.1", port), d3_gateway.H).server_close()  # a restart must not have to wait
+
+
+def test_no_other_program_can_share_the_port():
+    """Windows lets a second program bind one address of a port that is open on all, and gives it the requests. Bound,
+    never listening: the firewall of this PC is not asked."""
+    port = free_port()
+    ours = d3_gateway.Server(("0.0.0.0", port), router.H, bind_and_activate=False)
+    with ours.socket, socket.socket() as other:
+        ours.server_bind()
+        other.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        with pytest.raises(OSError):
+            other.bind(("127.0.0.1", port))
+
+
+# ---- web pages of others ----
+
+FOREIGN = ["http://evil.example", "https://127.0.0.1", "http://127.0.0.1:1", "null", ""]
+
+
+@pytest.mark.parametrize("origin", FOREIGN)
+def test_a_foreign_page_cannot_ask_d3(env, origin):
+    """As text/plain a browser sends it without asking first. The page of a rebound name has that name as its Host."""
+    for more in ({}, {"Host": "evil.example"}):
+        code, _, raw = post(env, "/v1/systemone", {}, {"Origin": origin, "Content-Type": "text/plain", **more})
+        assert code == 403 and json.loads(raw)["error"]["reason"] == "foreign_origin"
+    assert env.nc.sent == []
+
+
+def test_the_hubs_own_page_and_programs_can_ask_d3(env):
+    for headers in ({}, {"Origin": f"http://127.0.0.1:{env.port}"},
+                    {"Origin": f"http://{core.HUB_NAME}:8131", "Host": f"{core.HUB_NAME}:8131"}):
+        assert post(env, "/v1/systemone", {}, headers)[0] == 200
+
+
+# ---- the one-time login code ----
+
+def new_code(env):
+    code, headers, raw = post(env, "/v1/admin/login-code", None)
+    assert (code, headers["cache-control"]) == (201, "no-store")
+    return json.loads(raw)
+
+
+def exchange(env, code, **headers):
+    status, got, raw = post(env, "/v1/login", {"code": code}, headers)
+    assert got["cache-control"] == "no-store"
+    out = json.loads(raw)
+    return (status, out["key"] if status == 200 else out["error"]["reason"])
+
+
+def test_a_login_code_gives_the_key_once(env):
+    made = new_code(env)
+    assert made["expires_in"] == 60 and len(made["code"]) >= 22 and KEY not in made["code"]  # 128 bits in base64
+    assert exchange(env, made["code"], Origin=f"http://127.0.0.1:{env.port}") == (200, KEY)
+    assert exchange(env, made["code"]) == (403, "bad_code")
+
+
+def test_a_login_code_needs_the_key_and_a_page_of_the_hub(env):
+    assert post(env, "/v1/admin/login-code", None, {})[0] == 401
+    code = new_code(env)["code"]
+    for origin in FOREIGN:
+        assert exchange(env, code, Origin=origin) == (403, "foreign_origin")
+    assert exchange(env, code, Origin="http://evil.example", Host="evil.example") == (403, "foreign_origin")
+    assert exchange(env, code) == (200, KEY)  # not used up by them
+
+
+def test_login_codes_end_and_are_few(env, monkeypatch):
+    now = time.monotonic()
+    monkeypatch.setattr(router, "_clock", lambda: now)
+    codes = [new_code(env)["code"] for _ in range(router.MAX_CODES + 1)]
+    assert exchange(env, codes[0]) == (403, "bad_code")  # the newest ones count
+    now += 59
+    assert exchange(env, codes[1]) == (200, KEY)
+    now += 1
+    assert exchange(env, codes[2]) == (403, "bad_code")
+
+
+@pytest.mark.parametrize("body", [b"", b"[]", b"{", b'{"code": 5}', b'{"code": ["a"]}', b"x" * 5000])
+def test_a_bad_login_is_refused(env, body):
+    assert call(env.port, "POST", "/v1/login", body)[0] in (403, 422)

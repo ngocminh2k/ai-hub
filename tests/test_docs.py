@@ -128,6 +128,7 @@ SERVED = {(m, p) for methods, paths in (
     ("DELETE", [f"/v1/jobs/{JOB}"]),
     ("PATCH", [f"/v1/admin/machines/{JOB}"]),
     ("POST GET DELETE", ["/v1/admin/invite"]),
+    ("POST", ["/v1/admin/login-code", "/v1/login"]),
     ("GET POST", ["/v1/admin/models"]),
     ("POST", ["/v1/admin/models/inspect", "/v1/admin/models/adopt"]),
     ("PATCH DELETE", [f"/v1/admin/models/{JOB}"]),

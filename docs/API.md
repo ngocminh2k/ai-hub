@@ -117,6 +117,7 @@ Không cần key: `/v1/hub`, `/health`, `/v1/systemone`, link ảnh và video `/
 | Biết đây là hub nào | `GET /v1/hub` | | 3.3 |
 | Xem các máy, đổi tên máy | `GET /v1/machines`, `PATCH /v1/admin/machines/{id}` | | 3.4 |
 | Mời máy mới vào hub | `POST`, `GET`, `DELETE /v1/admin/invite` | | 3.5 |
+| Mở trang quản lý đã đăng nhập sẵn | `POST /v1/admin/login-code`, `POST /v1/login` | | 3.5.1 |
 | Cài, chuyển, gỡ model trong LAN | `/v1/admin/models` | | 3.6 |
 
 Chưa biết chọn model nào thì bắt đầu bằng: chat `cx/gpt-6-luna`, ảnh `muse-image`, video `muse-video`, chép lời `cx/transcribe`.
@@ -231,6 +232,24 @@ Không tự thấy hub thì gõ một địa chỉ trong `addrs`. Đang có mã 
 - `DELETE` huỷ mã, trả 204.
 - Lỗi có `reason`: 404 `no_invite` (chưa mời lần nào), 409 `pair_port_in_use` (cổng 8132 đang bị giữ, thường là cửa sổ
   `invite.ps1`), 409 `not_host`, 503 `lan_disabled` (hub chỉ nghe trên chính máy chủ) hoặc `no_lan_address`.
+
+#### 3.5.1 Mã đăng nhập dùng một lần
+
+Để mở trang quản lý trong trình duyệt mà key không nằm trong địa chỉ hay lịch sử. Chương trình có key xin một mã:
+
+```bash
+curl -X POST -H "Authorization: Bearer $KEY" http://ai-hub.local:8131/v1/admin/login-code
+```
+
+```json
+{"code":"<22 ký tự>","expires_in":60}
+```
+
+rồi mở `http://ai-hub.local:8131/#code=<mã>`. Trang tự đổi mã lấy key bằng `POST /v1/login` với `{"code":"<mã>"}` (không
+cần key, trả về `{"key":"..."}`) và xoá mã khỏi thanh địa chỉ.
+
+- Mã dùng được một lần, trong 60 giây; chỉ 8 mã mới nhất còn dùng được.
+- Lỗi của `POST /v1/login`: 403 `bad_code` (đã dùng, hết hạn hoặc sai), 403 `foreign_origin` (gọi từ trang web khác).
 
 ### 3.6 Cài model từ Hugging Face
 
@@ -837,6 +856,7 @@ Hầu hết lỗi có dạng:
 | 401 | Thiếu key hoặc sai key | Kiểm lại key và chữ `Bearer` |
 | 402 | Tài khoản Google Flow hết credit | Chờ chủ hub nạp, hoặc đổi model |
 | 403 | Gọi từ địa chỉ ngoài máy chủ, LAN và Tailscale (`not_local_network`) | Gọi qua LAN hoặc Tailscale |
+| 403 | Trang web khác gọi `/v1/systemone` hoặc `/v1/login` từ trình duyệt (`foreign_origin`) | Gọi từ chương trình hoặc máy chủ của bạn, không gọi thẳng từ trang web |
 | 404 | Sai đường dẫn, sai phương thức, thừa dấu `/` ở cuối, tác vụ hoặc file đã hết hạn, hoặc tên model không có tiền tố | So với mục 3; lấy `id` từ `GET /v1/models` |
 | 409 | `Idempotency-Key` đã dùng cho một nội dung khác; hoặc job không huỷ được, không đặt hạn chờ được (mục 8) | Đổi key; với job thì đọc `reason` |
 | 411 | Gửi theo kiểu chunked, thiếu `Content-Length` | Đọc hết nội dung vào bộ nhớ rồi gửi, hoặc truyền file để thư viện tự biết kích thước |
