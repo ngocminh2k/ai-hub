@@ -9,7 +9,7 @@ Task nào thêm đường dẫn API thì sửa luôn `docs/API.md`, `docs/openap
 ## 1. Nền
 
 - [x] 1.1 `tools.json` và `hub/tools.py` theo mục 3 của `design.md`; kiểm chứng: test cho "Chỉ chạy công cụ đúng như đã ghim" xanh với máy tải giả, gồm file nén có `..`. **Đợt 2 cần task này**
-- [ ] 1.2 Phép thử: dựng Python rời kèm thư viện, chép sang thư mục có dấu và khoảng trắng, chỉ đọc, chạy router, registry và worker với một `nats-server` tạm, trên Windows và macOS của GitHub Actions; kiểm chứng: `/v1/models` trả lời ở cả hai và thư mục không có file mới. Hỏng thì sửa mục 2 của `design.md`
+- [x] 1.2 Phép thử: dựng Python rời kèm thư viện, chép sang thư mục có dấu và khoảng trắng, chỉ đọc, chạy router, registry và worker với một `nats-server` tạm, trên Windows và macOS của GitHub Actions; kiểm chứng: `/v1/models` trả lời ở cả hai và thư mục không có file mới. Hỏng thì sửa mục 2 của `design.md`
 - [ ] 1.3 Phép thử: ứng dụng Tauri rỗng mở hai tiến trình con và một tiến trình cháu, rồi bị giết (`taskkill /F`, `kill -9`), kể cả ngay lúc đang mở tiến trình con; kiểm chứng: trong 5 giây không còn tiến trình nào, trên cả hai hệ máy. Hỏng thì sửa mục 5 của `design.md`
 - [x] 1.4 Vẽ mẫu giao diện: chọn vai trò, "Máy này", khay, và bốn mục của trang quản lý với đủ trạng thái trong `design.md` của đợt 2, mục 15; kiểm chứng: người dùng xem và đồng ý trước khi viết giao diện thật
 
@@ -34,8 +34,8 @@ Task nào thêm đường dẫn API thì sửa luôn `docs/API.md`, `docs/openap
 - [ ] 3.4 (xong trên Windows; Mac mới kiểm kiểu, chờ GitHub Actions) Kiểm cổng và ổ đĩa, màn hình chọn vai trò và "Máy này"; kiểm chứng: test cho "Chọn vai trò ở lần đầu" và "Dừng sớm và nói rõ khi không chạy được" xanh
 - [ ] 3.5 (xong trên Windows; Mac mới kiểm kiểu, chờ GitHub Actions) Tham gia bằng mã trong ứng dụng (cần 2.6 và 2.7), gồm `AI_HUB_HEADLESS_PAIR_PORT` chỉ khi `--headless`; kiểm chứng: hai hồ sơ `--headless` ghép được với nhau trên một máy
 - [ ] 3.6 (code và test với tác vụ giả xong; còn thử với NATS thật và tác vụ thật) Nhận hub đang chạy bằng tác vụ Windows; kiểm chứng: test cho "Hub dựng tay từ trước" xanh với tác vụ giả (`tests/faketasks.ps1`), gồm đường quay lại
-- [ ] 3.7 (code xong; còn dựng bộ cài thật và thử tay UAC) **Chặn phát hành:** trước khi có bước tường lửa này, máy chủ đã nghe ở `0.0.0.0`. Bộ cài Windows: NSIS cho riêng người dùng, WebView2 ngoại tuyến, `--firewall`, gỡ; kiểm chứng: test cho "Hỏi quyền ít nhất và giải thích trước" và "Gỡ được" xanh
-- [ ] 3.8 `.dmg` ký ad-hoc, `NSLocalNetworkUsageDescription`, "Chuẩn bị gỡ"; kiểm chứng: `codesign --verify --deep --strict` đạt trước và sau lần chạy đầu
+- [ ] 3.7 (bộ cài đã dựng thật; còn chạy trên GitHub Actions và thử tay UAC) **Chặn phát hành:** trước khi có bước tường lửa này, máy chủ đã nghe ở `0.0.0.0`. Bộ cài Windows: NSIS cho riêng người dùng, WebView2 ngoại tuyến, `--firewall`, gỡ; kiểm chứng: test cho "Hỏi quyền ít nhất và giải thích trước" và "Gỡ được" xanh
+- [ ] 3.8 (cấu hình xong; chờ chạy trên Mac của GitHub Actions) `.dmg` ký ad-hoc, `NSLocalNetworkUsageDescription`, "Chuẩn bị gỡ"; kiểm chứng: `codesign --verify --deep --strict` đạt trước và sau lần chạy đầu
 - [ ] 3.9 (xong trên Windows; Mac mới kiểm kiểu, chờ GitHub Actions) Nút "Biến máy này thành máy chủ" ở "Máy này", hộp xác nhận nêu ngày của bản sao và thứ không mang theo được, khay báo khi máy chủ đã đổi (cần 2.10); kiểm chứng: ba hồ sơ `--headless` trên một máy, giết máy chủ, thay, máy thứ ba tự nối sang
 
 ## 4. Giao diện và tài liệu
@@ -46,7 +46,7 @@ Task nào thêm đường dẫn API thì sửa luôn `docs/API.md`, `docs/openap
 
 ## 5. Kiểm và phát hành
 
-- [ ] 5.1 Workflow `desktop.yml` trên `windows-2025` và `macos-15`: build, cài (`/S`; chép `.app` từ DMG), chạy `--headless`, gọi `/v1/models`, ghép một worker, giết vỏ, cài đè, gỡ, so lại cấu hình từng byte, phủ "Một file cài cho mỗi hệ máy". Action ghim theo SHA, quyền mặc định chỉ đọc, `cargo build --locked`; kiểm chứng: xanh trên cả hai
+- [ ] 5.1 (đã viết, chưa chạy lần nào) Workflow `desktop.yml` trên `windows-2025` và `macos-15`: build, cài (`/S`; chép `.app` từ DMG), chạy `--headless`, gọi `/v1/models`, ghép một worker, giết vỏ, cài đè, gỡ, so lại cấu hình từng byte, phủ "Một file cài cho mỗi hệ máy". Action ghim theo SHA, quyền mặc định chỉ đọc, `cargo build --locked`; kiểm chứng: xanh trên cả hai
 - [ ] 5.2 Nhờ `security-reviewer` xem phần Rust, `hub/tools.py`, `hub/hostinit.py`, `bundle()` và phần quyền trong router; kiểm chứng: không còn lỗi mức CRITICAL hoặc HIGH
 - [ ] 5.3 Thử tay trên Windows thật, máy chưa có VC++ và tài khoản thường: SmartScreen, UAC đồng ý và từ chối, đăng nhập lại trong 60 giây, "Nhẹ khi không dùng"; kiểm chứng: có số đo và ảnh. Riêng mức bộ nhớ và CPU không đạt thì ghi lại, không chặn phát hành
 - [ ] 5.4 Cài lên máy chủ đang dùng thật, sau khi người dùng đồng ý; kiểm chứng: các máy, model và phần mềm cũ chạy như trước

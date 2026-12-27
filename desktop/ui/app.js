@@ -121,6 +121,7 @@ const PORTS = {
 };
 const SAME = "Hub cũ vẫn như trước.";
 const ADOPT = {
+  no_autostart: `Hệ thống không cho AI Hub chạy cùng máy tính, nên hub sẽ mất sau khi khởi động lại máy. Cho phép AI Hub trong Cài đặt, Ứng dụng, Khởi động rồi thử lại. ${SAME}`,
   tasks_denied: `Windows không cho tài khoản này tắt các tác vụ của hub cũ. Thoát AI Hub, mở lại một lần bằng quyền quản trị viên rồi nhận hub lại. ${SAME}`,
   not_given_back: "Chưa nhận được hub, và Windows không cho bật lại hết các tác vụ của hub cũ. Mở Task Scheduler rồi bật các tác vụ ghi trong old-tasks.json ở thư mục cấu hình.",
 };
@@ -157,8 +158,8 @@ async function choose() {
     return solo(head("Máy này đã có hub", "Hub đó được dựng tay từ trước, chạy bằng tác vụ Windows. AI Hub chạy thay được, và các máy đã ghép không phải ghép lại."),
       el("ul", { class: "soft gap" }, el("li", null, "Cấu hình và model đang có được giữ nguyên."), el("li", null, "Các tác vụ cũ chỉ bị tắt, không bị xoá."),
         el("li", null, "Hub ngừng khoảng một phút. Nếu AI Hub không chạy được, hub cũ tự bật lại."),
-        el("li", null, "Sau đó, muốn hub tự chạy khi bật máy thì chọn “Chạy cùng máy tính” trong Máy này.")),
-      el("div", { class: "row gap" }, button("Nhận hub này", () => ports(adopt, choose, true), "go"), button("Mở thư mục của hub", () => act("files"))),
+        el("li", null, "AI Hub sẽ tự chạy cùng máy tính, như các tác vụ cũ. Tắt được trong Máy này.")),
+      el("div", { class: "row gap" }, button("Nhận hub này", inspect, "go"), button("Mở thư mục của hub", () => act("files"))),
       el("p", { class: "soft gap" }, "Chưa muốn nhận thì đóng cửa sổ này. Hub cũ vẫn chạy như trước."));
   }
   const found = el("div", { class: "first", "aria-live": "polite" });
@@ -226,7 +227,7 @@ async function checked(choice, host, next) {
   $("page").querySelectorAll("button").forEach((b) => { b.disabled = true; });
   text.textContent = "Đang kiểm tra cổng mạng và ổ đĩa…";
   try {
-    await invoke("check", { modelsDir: about.models_dir, host });
+    await invoke("check", { modelsDir: about.models_dir, host, old: false });
     next();
   } catch (why) {
     failed(`${explain(why)} Chưa có gì được tạo trên máy này.`, choose);
@@ -235,14 +236,29 @@ async function checked(choice, host, next) {
   }
 }
 
+/** Looks at the old config before Windows asks for anything. */
+async function inspect() {
+  solo(head("Đang xem hub cũ…", "Chưa có gì thay đổi."), running());
+  try {
+    await invoke("check", { modelsDir: about.models_dir, host: true, old: true });
+    ports(adopt, choose, true);
+  } catch (why) {
+    failed(notAdopted(why), choose);
+  }
+}
+
+function notAdopted(why) {
+  if (why.reason !== "config_incompatible") return ADOPT[why.reason] ?? `${explain(why)} ${SAME}`;
+  // names the file that is missing or wrong
+  return `Cấu hình của hub cũ chưa dùng được: ${why.text.replace(/ \([\w-]+: \w+\)$/, "").replace(/(\S+) is missing/g, "thiếu $1")}. ${SAME}`;
+}
+
 async function adopt() {
   solo(head("Đang nhận hub…", "Đang tắt các tác vụ cũ, rồi AI Hub chạy thay. Trang tự mở khi hub sẵn sàng."), running());
   try {
     await invoke("adopt", { modelsDir: about.models_dir });
   } catch (why) {
-    // names the file that is missing or wrong
-    const what = why.reason === "config_incompatible" && `Cấu hình của hub cũ chưa dùng được: ${why.text.replace(/ \([\w-]+: \w+\)$/, "").replace(/(\S+) is missing/g, "thiếu $1")}. ${SAME}`;
-    failed(what || (ADOPT[why.reason] ?? `${explain(why)} ${SAME}`), choose);
+    failed(notAdopted(why), choose);
   }
 }
 
@@ -475,6 +491,12 @@ async function machine() {
     if (!host) {
       const backup = about.backup ? `Máy này giữ bản sao cấu hình, mới nhất ${when(about.backup.saved_at)}.` : "Máy này chưa có bản sao cấu hình, nên chỉ thay được khi máy chủ đang bật.";
       rows.push(el("span", null, "Khi máy chủ hỏng"), el("div", null, el("p", { class: "soft" }, backup), el("p", { class: "under" }, button("Biến máy này thành máy chủ", takeOver))));
+    }
+    if (about.mac) { // on Windows the uninstaller does it
+      rows.push(el("span", null, "Gỡ AI Hub"), el("div", null, button("Chuẩn bị gỡ", async () => {
+        if (await ask("Chuẩn bị gỡ AI Hub?", [el("p", null, "Hub trên máy này dừng, và AI Hub không còn chạy cùng máy tính."),
+          el("p", null, "Model, token và key được giữ lại. Sau đó bạn kéo AI Hub vào Thùng rác.")], "Dừng và chuẩn bị gỡ")) act("leave");
+      })));
     }
     return [el("div", { class: "set" }, rows), said];
   };

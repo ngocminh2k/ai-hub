@@ -3,6 +3,7 @@
 
 #![windows_subsystem = "windows"]
 
+mod autostart;
 mod config;
 #[cfg_attr(unix, allow(dead_code))] // only Windows has rules
 mod firewall;

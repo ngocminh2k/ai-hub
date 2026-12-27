@@ -4,6 +4,7 @@
 use std::path::Path;
 
 use crate::config::Paths;
+use crate::pages;
 
 /// Ends the app that runs with these files, the way "Thoát" does.
 #[cfg(windows)]
@@ -52,11 +53,22 @@ pub fn stop(identifier: &str, paths: &Paths) {
     }
 }
 
+/// What stays when the app goes, and where.
+pub fn kept(paths: &Paths, done: &str) -> String {
+    let models = pages::worker(paths)["models_dir"].as_str().map(String::from);
+    let models = models.unwrap_or_else(|| paths.state.join("models").display().to_string());
+    format!(
+        "{done}\n\nCác file sau được giữ lại; cài lại thì các máy đã ghép tự nối, không phải mời lại.\n\n\
+         Cấu hình, token và key: {}\nModel: {models}",
+        paths.state.display()
+    )
+}
+
 /// After `stop`: takes back what the app has changed in the system. Autostart is the uninstaller's: it removes the entry
 /// by itself. The hub's files stay, and the text says where. Returns the code to exit with.
 #[cfg(windows)]
 pub fn uninstall(data: &Path, paths: &Paths, silent: bool) -> i32 {
-    use crate::{firewall, pages, procs};
+    use crate::{firewall, procs};
 
     let (programs, double) = (paths.programs(), paths.firewall.as_ref());
     let left = paths.has_firewall()
@@ -64,13 +76,7 @@ pub fn uninstall(data: &Path, paths: &Paths, silent: bool) -> i32 {
         && firewall::change("remove", &programs, double).is_err();
     let _ = std::fs::remove_file(data.join("lan-open"));
     if !silent {
-        let models = pages::worker(paths)["models_dir"].as_str().map(String::from);
-        let models = models.unwrap_or_else(|| paths.state.join("models").display().to_string());
-        let mut text = format!(
-            "AI Hub đã dừng. Các file sau được giữ lại; cài lại thì các máy đã ghép tự nối, không phải mời lại.\n\n\
-             Cấu hình, token và key: {}\nModel: {models}",
-            paths.state.display()
-        );
+        let mut text = kept(paths, "AI Hub đã dừng.");
         if left {
             text += "\n\nLuật tường lửa của AI Hub vẫn còn. Muốn xoá: mở Windows Defender Firewall with Advanced \
                      Security, chọn Inbound Rules rồi xoá nhóm AI Hub.";
@@ -89,5 +95,5 @@ pub fn stop(_: &str, _: &Paths) {}
 
 #[cfg(unix)]
 pub fn uninstall(_: &Path, _: &Paths, _: bool) -> i32 {
-    crate::hub::BAD_CONFIG // task 3.8
+    crate::hub::BAD_CONFIG // there "Chuẩn bị gỡ" does it
 }

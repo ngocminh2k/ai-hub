@@ -15,9 +15,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Manager};
 
+use crate::autostart::Autostart;
 use crate::config::{Options, Paths, Process, Shipped};
 use crate::firewall;
 use crate::hub::{wait, Action, Health, Hub, Then, HUB_LOST};
+use crate::leave;
 use crate::log::Log;
 use crate::pages;
 use crate::procs::{self, Launch, Supervisor, Tree};
@@ -33,6 +35,8 @@ const GIVEN_BACK: &str = "AI Hub chưa chạy thay hub cũ được, nên hub c�
 const NOT_GIVEN_BACK: &str =
     "AI Hub chưa chạy thay hub cũ được, và Windows không cho bật lại hub cũ. Mở Task Scheduler \
     và bật lại các tác vụ ghi trong old-tasks.json ở thư mục cấu hình.";
+const READY_TO_GO: &str =
+    "AI Hub đã dừng và không còn chạy cùng máy tính. Giờ kéo AI Hub từ Applications vào Thùng rác.";
 const DAY: Duration = Duration::from_secs(24 * 3600);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -49,6 +53,7 @@ pub enum Command {
     QuitNow,
     Closed, // the window
     Promote,
+    Leave,   // "Chuẩn bị gỡ": quit, and take back what the app has changed in the system
     Adopted, // an old hub was switched off for this one
 }
 
@@ -148,6 +153,8 @@ pub struct Runner {
     shipped: Shipped,
     supervisor: Arc<Supervisor>,
     ui: Option<Ui>,
+    autostart: Option<Autostart>,
+    leaving: bool,
     send: Sender<Input>,
     inbox: Receiver<Input>,
     log: Log,
@@ -181,6 +188,8 @@ impl Runner {
             shipped,
             supervisor: Arc::new(supervisor),
             ui: None,
+            autostart: None,
+            leaving: false,
             send,
             inbox,
             parts: vec![],
@@ -214,7 +223,11 @@ impl Runner {
             paths.firewall.clone_from(&self.shipped.firewall);
         }
         app.manage(pages::Desk::new(&self.send, &self.supervisor, &self.paths, &self.seen, &self.changing));
-        self.ui = Some(Ui::new(app, self.send.clone(), data, &self.paths, &self.shipped)?);
+        std::fs::create_dir_all(&data)?;
+        let autostart = Autostart::new(app, &self.options, &self.shipped, &data);
+        app.manage(autostart.clone());
+        self.autostart = Some(autostart.clone());
+        self.ui = Some(Ui::new(app, self.send.clone(), data, &self.paths, &self.shipped, autostart)?);
         Ok(())
     }
 
@@ -223,6 +236,7 @@ impl Runner {
         if self.ui.is_some() {
             self.watch_releases();
             self.watch_firewall();
+            self.settle_autostart();
             if !self.options.autostart {
                 let _ = self.send.send(Input::Do(Command::Open));
             }
@@ -239,7 +253,7 @@ impl Runner {
             todo.into_iter().for_each(|action| self.act(action));
             match self.hub.as_ref().and_then(Hub::stopped).filter(|_| !self.promoting) {
                 Some(Then::Quit) => {
-                    self.leave_trial();
+                    self.farewell();
                     return 0;
                 }
                 Some(Then::Restart) => {
@@ -266,7 +280,7 @@ impl Runner {
             };
             if let Ok(input) = input {
                 if self.handle(input) {
-                    self.leave_trial();
+                    self.farewell();
                     return 0;
                 }
             }
@@ -338,7 +352,10 @@ impl Runner {
         if hub.health(now) == Health::Good {
             self.trial = None;
             match self.ask("keep", json!({})) {
-                Ok(_) => self.say(json!({"event": "adopted"})),
+                Ok(_) => {
+                    self.autostart.iter().for_each(Autostart::keep);
+                    self.say(json!({"event": "adopted"}));
+                }
                 Err(why) => self.log.note(&why.text),
             }
         } else if now >= until || hub.has_failed() {
@@ -355,9 +372,26 @@ impl Runner {
         }
     }
 
-    fn leave_trial(&mut self) {
+    /// The app ended between switching autostart on and the rest: before the old tasks were off, or after `keep`.
+    fn settle_autostart(&self) {
+        if let Some(autostart) = self.autostart.as_ref().filter(|_| !self.paths.is_trial()) {
+            match self.paths.state.join("old-tasks.json").exists() {
+                true => autostart.keep(),
+                false => autostart.undo(),
+            }
+        }
+    }
+
+    /// The last thing before the app ends. Nothing of the hub runs any more.
+    fn farewell(&mut self) {
         if self.left_half_way() {
             self.give_back();
+        }
+        if self.leaving {
+            let off = self.autostart.as_ref().is_none_or(|a| a.set(false));
+            let _ = self.paths.lan_mark.as_ref().map(std::fs::remove_file);
+            self.say(json!({"event": "left", "autostart_off": off}));
+            procs::tell(&leave::kept(&self.paths, READY_TO_GO), false);
         }
     }
 
@@ -366,6 +400,9 @@ impl Runner {
         self.role = None;
         let _ = ports_are_free(&self.paths, 15);
         let done = self.ask("give-back", json!({}));
+        if done.is_ok() {
+            self.autostart.iter().for_each(Autostart::undo);
+        } // else the next start tries again
         self.say(json!({"event": "given back", "done": done.is_ok()}));
         self.fail(match done {
             Ok(_) => Refusal::new("given_back", GIVEN_BACK),
@@ -585,10 +622,13 @@ impl Runner {
                 let (send, text) = (self.send.clone(), leaving(&self.shown.jobs));
                 spawn(move || procs::tell(&text, true).then(|| send.send(Input::Do(Command::QuitNow))));
             }
-            Input::Do(Command::Quit | Command::QuitNow) => match &mut self.hub {
-                Some(hub) => hub.stop(Then::Quit),
-                None => return true,
-            },
+            Input::Do(command @ (Command::Quit | Command::QuitNow | Command::Leave)) => {
+                self.leaving |= command == Command::Leave;
+                match &mut self.hub {
+                    Some(hub) => hub.stop(Then::Quit),
+                    None => return true,
+                }
+            }
             Input::Do(command) => {
                 if let Some(ui) = &mut self.ui {
                     if let Err(e) = ui.command(command, &self.shown) {

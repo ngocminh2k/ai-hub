@@ -410,6 +410,12 @@ def old_tasks(isolated_hub, tmp_path, monkeypatch):
         subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True)
 
 
+def test_looking_at_an_old_hub_changes_nothing(isolated_hub, app, tmp_path, old_tasks):
+    before, off = snapshot(isolated_hub), old_tasks.off()
+    assert app("check-old") == {"ok": True}
+    assert snapshot(isolated_hub) == before and old_tasks.off() == off and not (tmp_path / "log.txt").exists()
+
+
 def test_taking_over_switches_the_old_tasks_off_and_giving_back_restores_them(isolated_hub, app, tmp_path, old_tasks):
     before, was = snapshot(isolated_hub), old_tasks.off()
     got = app("take-over", {"models_dir": str(tmp_path / "m")})
@@ -449,6 +455,8 @@ def test_a_task_that_windows_does_not_let_go_stops_the_takeover(isolated_hub, ap
 def test_a_bad_config_leaves_the_tasks_alone(isolated_hub, app, tmp_path, old_tasks):
     (isolated_hub / "hub-key.pem").unlink()
     before = snapshot(isolated_hub)
+    seen = app("check-old")  # before the user is asked for anything
+    assert seen["reason"] == "config_incompatible" and "hub-key.pem is missing" in seen["message"]
     assert app("take-over", {"models_dir": str(tmp_path / "m")})["reason"] == "config_incompatible"
     old_tasks.wait(4)
     assert snapshot(isolated_hub) == before and not (tmp_path / "log.txt").exists()

@@ -99,7 +99,8 @@ def gui(start, bundle, tmp_path, firewall):
     def go(role="host", *args, release="http://127.0.0.1:1/", notice=False, debug=0, key=KEY, lan=True, trial=60,
            **options):
         """lan: other machines were let in before; None: as the last start left it."""
-        shell.write_list(bundle, listed, release, opener=opener, firewall=firewall.shipped, trial_seconds=trial)
+        shell.write_list(bundle, listed, release, opener=opener, firewall=firewall.shipped, trial_seconds=trial,
+                         autostart=str(tmp_path / "autostart"))
         state = tmp_path / "hồ sơ"
         (state / "desktop").mkdir(parents=True, exist_ok=True)
         (state / "router-key.txt").write_text(key)
@@ -326,7 +327,7 @@ PC_A = {"hub_id": "a" * 16, "name": "PC-A", "epoch": 1, "host_id": "c" * 32, "ad
 def verbs(app):
     """[(verb, input)] without those that only look."""
     lines = [line.split(None, 1) for line in (app.folder / "asked.txt").read_text().splitlines()]
-    return [(verb, json.loads(said)) for verb, said in lines if verb not in ("status", "discover", "check-host")]
+    return [(verb, json.loads(said)) for verb, said in lines if verb not in ("status", "discover", "check-host", "check-old")]
 
 
 @pytest.fixture
@@ -519,13 +520,19 @@ def old_hub(tmp_path):
         hub.leave.set()
 
 
+@pytest.fixture
+def entry(tmp_path):
+    """There while the app starts with the PC: what stands in for the entry of the user who runs the tests."""
+    return tmp_path / "autostart"
+
+
 def take_over(page):
     click(page, "Nhận hub này")
     heading(page, "Cho máy khác vào hub")
     click(page, "Cho phép")
 
 
-def test_a_hub_made_by_hand_is_taken_over_after_asking(fresh, old_hub, firewall, gui):
+def test_a_hub_made_by_hand_is_taken_over_after_asking(fresh, old_hub, firewall, gui, entry):
     old = old_hub()
     app, debug = fresh(port=old.port)
     firewall.answer.write_text("declined")
@@ -535,7 +542,7 @@ def test_a_hub_made_by_hand_is_taken_over_after_asking(fresh, old_hub, firewall,
         picture(page, "old-hub")
         take_over(page)
         page.get_by_text("Máy này vẫn như cũ.").wait_for()
-        assert verbs(app) == [] and old.serves()
+        assert verbs(app) == [] and old.serves() and not entry.exists()
         firewall.answer.write_text("")
         click(page, "Cho phép")
         app.wait_state(**GOOD, role="host", lan=True)
@@ -545,9 +552,11 @@ def test_a_hub_made_by_hand_is_taken_over_after_asking(fresh, old_hub, firewall,
     again = gui(known=False, lan=None, port=old.port)
     again.wait_state(**GOOD)
     assert len(verbs(again)) == 2 and not old.serves() and not old.collided
+    assert entry.exists()  # the old tasks started with the PC
+    assert not (app.folder / "desktop" / "autostart-taken").exists()
 
 
-def test_an_old_hub_comes_back_when_the_app_does_not_get_ready(fresh, old_hub):
+def test_an_old_hub_comes_back_when_the_app_does_not_get_ready(fresh, old_hub, entry):
     old = old_hub()
     app, debug = fresh(port=old.port, trial=4, plan={"router": "never-ready"})
     with page_of(debug) as page:
@@ -555,7 +564,9 @@ def test_an_old_hub_comes_back_when_the_app_does_not_get_ready(fresh, old_hub):
         take_over(page)
         heading(page, "Đang nhận hub…")
         picture(page, "taking-over")
+        assert entry.exists()  # already: after a power cut now, the app has to come back
         app.wait_state(view="error", tray="stopped")
+        assert not entry.exists()
         assert "hub cũ đã được bật lại" in app.state["error"]
         until(old.serves)
         assert shell.gone([app.pid(n) for n in ("nats", "registry", "router", "worker")], 0) == []
@@ -567,7 +578,9 @@ def test_an_old_hub_comes_back_when_the_app_does_not_get_ready(fresh, old_hub):
 
 
 @pytest.mark.parametrize("how", ["killed", "quit"])
-def test_an_old_hub_comes_back_when_the_app_ends_before_it_is_ready(fresh, old_hub, gui, how):
+def test_an_old_hub_comes_back_when_the_app_ends_before_it_is_ready(fresh, old_hub, gui, how, entry):
+    if how == "quit":
+        entry.touch()  # the user's own choice from before: not taken back
     old = old_hub()
     app, debug = fresh(port=old.port, plan={"router": "never-ready"})
     with page_of(debug) as page:
@@ -583,21 +596,53 @@ def test_an_old_hub_comes_back_when_the_app_ends_before_it_is_ready(fresh, old_h
         again.wait_state(view="error")
     until(old.serves)
     assert not old.collided and [verb for verb, _ in verbs(app)] == ["take-over", "give-back"]
+    assert entry.exists() == (how == "quit")
 
 
 @pytest.mark.parametrize("why, told", [("half", "thiếu hub-key.pem."), ("denied", "bằng quyền quản trị viên")])
-def test_an_old_hub_that_cannot_be_taken_over_goes_on(fresh, old_hub, why, told):
+def test_an_old_hub_that_cannot_be_taken_over_goes_on(fresh, old_hub, why, told, firewall, entry):
     old = old_hub()
     app, debug = fresh(port=old.port)
     (app.folder / f"{why}.txt").touch()
     with page_of(debug) as page:
-        take_over(page)
+        if why == "half":
+            click(page, "Nhận hub này")
+        else:
+            take_over(page)
         heading(page, "Chưa chạy được")
         text = page.get_by_role("alert").inner_text()
         assert told in text and "Hub cũ vẫn như trước." in text, text
         picture(page, f"old-hub-{why}")
     until(old.serves)
-    assert app.marks() == [] and not (app.folder / "old-tasks.json").exists()
+    assert app.marks() == [] and not (app.folder / "old-tasks.json").exists() and not entry.exists()
+    assert firewall.asked() == ([] if why == "half" else ["add"])  # Windows asks only when it can work
+
+
+def test_getting_ready_to_uninstall_on_a_mac(gui, entry):
+    entry.touch()
+    debug = shell.free_ports()
+    app = gui(debug=debug)
+    app.wait_state(**GOOD)
+    app.command("machine")
+    with page_of(debug) as page:
+        heading(page, "Máy này")
+        page.get_by_label("Tên máy").wait_for()
+        assert page.get_by_role("button", name="Chuẩn bị gỡ").count() == 0  # Windows has its uninstaller
+        script = (shell.ROOT / "ui" / "app.js").read_text(encoding="utf-8").replace("about.mac", "true")
+        page.route("**/app.js", lambda route: route.fulfill(body=script, content_type="text/javascript"))
+        page.reload()
+        click(page, "Chuẩn bị gỡ")
+        page.get_by_role("dialog").get_by_text("Model, token và key được giữ lại").wait_for()
+        picture(page, "leave")
+        click(page, "Dừng và chuẩn bị gỡ")
+    dialog = until(lambda: windows(app.process.pid).get("dialog"), 30)
+    text = ctypes.create_unicode_buffer(2000)
+    u32.GetDlgItemTextW(W.HWND(dialog), 0xFFFF, text, 2000)
+    assert "Thùng rác" in text.value and str(app.folder) in text.value, text.value
+    assert app.marks("worker")[-1][2] == "end" and shell.gone([app.pid("nats")], 0) == [] and not entry.exists()
+    u32.PostMessageW(dialog, CLOSE, 0, 0)
+    assert app.process.wait(10) == 0
+    assert (app.folder / "role.txt").exists() and not (app.folder / "desktop" / "lan-open").exists()
 
 
 def test_joining_by_code(fresh):

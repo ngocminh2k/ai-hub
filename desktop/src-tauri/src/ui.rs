@@ -13,8 +13,8 @@ use tauri::menu::{CheckMenuItemBuilder, Menu, MenuItemBuilder};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::{include_image, AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
-use tauri_plugin_autostart::ManagerExt;
 
+use crate::autostart::Autostart;
 use crate::config::{Paths, Shipped};
 use crate::procs;
 use crate::run::{menu, Command, Input, Shown};
@@ -25,6 +25,7 @@ const PAGES: &str = if cfg!(windows) { "http://tauri.localhost" } else { "tauri:
 
 pub struct Ui {
     app: AppHandle,
+    autostart: Autostart,
     tray: TrayIcon,
     data: PathBuf, // the web view's files, and the mark that the first notice was given
     state: PathBuf,
@@ -41,7 +42,14 @@ pub struct Ui {
 }
 
 impl Ui {
-    pub fn new(app: &AppHandle, send: Sender<Input>, data: PathBuf, paths: &Paths, shipped: &Shipped) -> Result<Self> {
+    pub fn new(
+        app: &AppHandle,
+        send: Sender<Input>,
+        data: PathBuf,
+        paths: &Paths,
+        shipped: &Shipped,
+        autostart: Autostart,
+    ) -> Result<Self> {
         let (clicks, choices) = (send.clone(), send);
         let tray = TrayIconBuilder::new()
             .icon(icon("stopped"))
@@ -70,6 +78,7 @@ impl Ui {
             .build(app)?;
         Ok(Self {
             app: app.clone(),
+            autostart,
             tray,
             data,
             state: paths.state.clone(),
@@ -103,7 +112,7 @@ impl Ui {
         for (id, text) in menu(shown) {
             let text = text.replace('&', "&&"); // one alone underlines the next letter
             if id == "autostart" {
-                let on = self.app.autolaunch().is_enabled().unwrap_or(false);
+                let on = self.autostart.is_on();
                 list.append(&CheckMenuItemBuilder::with_id(id, text).checked(on).build(&self.app)?)?;
             } else {
                 list.append(&MenuItemBuilder::with_id(id, text).enabled(id != "line").build(&self.app)?)?;
@@ -137,10 +146,9 @@ impl Ui {
                 self.open(self.page_for(shown))
             }
             Command::Autostart => {
-                let auto = self.app.autolaunch();
-                let done = if auto.is_enabled()? { auto.disable() } else { auto.enable() };
+                let done = self.autostart.set(!self.autostart.is_on());
                 self.drawn = None; // the tick
-                Ok(done?)
+                done.then_some(()).ok_or_else(|| "the system does not allow it".into())
             }
             Command::Logs => {
                 let folder = self.state.join("logs");
@@ -150,7 +158,12 @@ impl Ui {
             Command::Files => self.open_outside(&self.state.to_string_lossy()),
             Command::Download => self.open_outside(&self.release_page),
             Command::Closed => self.closed(),
-            Command::Restart | Command::Promote | Command::Adopted | Command::Quit | Command::QuitNow => {
+            Command::Restart
+            | Command::Promote
+            | Command::Adopted
+            | Command::Leave
+            | Command::Quit
+            | Command::QuitNow => {
                 Ok(()) // the runner's
             }
         }

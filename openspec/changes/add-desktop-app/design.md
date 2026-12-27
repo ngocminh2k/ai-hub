@@ -22,7 +22,7 @@ Vì sao không đưa lõi sang Rust: đo ngày 2026-12-26, hub thêm 2–4 ms m�
 Đã cân nhắc: ứng dụng khay bằng Python đóng gói PyInstaller. Bỏ: không có sẵn cửa sổ, bộ cài và khay cho cả hai hệ máy như Tauri.
 
 ### 2. Mang sẵn, không tải lúc cài
-Gói cài gồm: code của hub, Python rời kèm thư viện, `nats-server`, `uv`. Trên Windows thêm bộ cài WebView2 ngoại tuyến (`offlineInstaller`, khoảng 127 MB) và ba DLL `msvcp140.dll`, `vcruntime140.dll`, `vcruntime140_1.dll` (llama.cpp cần mà không kèm; đặt trong `bin\`. Python rời chỉ có hai file `vcruntime140`; `msvcp140.dll` lấy từ thư mục `VC\Redist` của Visual Studio Build Tools lúc build, không chép từ System32). `llama-server`, `ffmpeg` và môi trường của từng model tải khi cần, qua `hub/tools.py`.
+Gói cài gồm: code của hub, Python rời kèm thư viện, `nats-server`, `uv`. Trên Windows thêm bộ cài WebView2 ngoại tuyến (`offlineInstaller`, khoảng 200 MB; cả bộ cài 339 MB, đo 28/12/2026) và ba DLL `msvcp140.dll`, `vcruntime140.dll`, `vcruntime140_1.dll` (llama.cpp cần mà không kèm; đặt trong `bin\`. Python rời chỉ có hai file `vcruntime140`; `msvcp140.dll` lấy từ thư mục `VC\Redist` của Visual Studio Build Tools lúc build, không chép từ System32). `llama-server`, `ffmpeg` và môi trường của từng model tải khi cần, qua `hub/tools.py`.
 
 | | Windows (NSIS, `currentUser`) | Mac (`.app` trong `.dmg`) |
 |---|---|---|
@@ -129,6 +129,8 @@ Cửa sổ của máy chủ mở chính trang quản lý ở `http://127.0.0.1:8
 | `status` | `{}` | `{"role": "host"\|"worker"\|null, "adoptable": bool, "models_dir", "accept_installs", "backup": {"saved_at", "name"}\|null}` | |
 | `discover` | `{}` | `{"hubs": [{"hub_id", "name", "addr", "via": "lan"\|"tailscale"}]}`, xem mục 13 | |
 | `init` | `{"models_dir"}` | `{}` | `already_paired`, `disk_full` |
+| `check-old` | không | như `adopt`, nhưng chỉ đọc: chạy trước khi hỏi quyền Windows | `config_incompatible` kèm chi tiết |
+| `take-over`, `give-back`, `keep` | không | tắt tác vụ cũ, trả lại như trước, hoặc giữ hẳn bản mới | `tasks_denied`, `no_autostart` |
 | `adopt` | `{"models_dir"}` | `{"tasks": ["…"]}` | `config_incompatible` kèm chi tiết |
 | `pair` | `{"code", "host"?, "models_dir", "replace": false}` | `{"hub": "…"}` | `not_found`, `refused`, `other_hub`, `bad_answer` |
 | `check-host` | `{}` | `{"role"}`, gọi trước khi mở NATS, xem mục 18 | |

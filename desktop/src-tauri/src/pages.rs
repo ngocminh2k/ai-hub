@@ -10,9 +10,9 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 use tauri::ipc::Invoke;
-use tauri::{AppHandle, State, WebviewWindow};
-use tauri_plugin_autostart::ManagerExt;
+use tauri::{State, WebviewWindow};
 
+use crate::autostart::Autostart;
 use crate::config::Paths;
 use crate::firewall::{self, Why};
 use crate::log::Log;
@@ -101,8 +101,8 @@ fn state(desk: State<'_, Desk>) -> Shown {
 
 /// This machine, from its own files.
 #[tauri::command]
-async fn about(app: AppHandle, desk: State<'_, Desk>) -> Answer<Value> {
-    let autostart = app.autolaunch().is_enabled().unwrap_or(false);
+async fn about(auto: State<'_, Autostart>, desk: State<'_, Desk>) -> Answer<Value> {
+    let autostart = auto.is_on();
     aside(desk, move |desk| {
         let mut about = desk.ask("status", json!({}))?;
         let name = worker(&desk.paths)["name"].as_str().map(String::from);
@@ -143,10 +143,18 @@ async fn facts(desk: State<'_, Desk>) -> Answer<Value> {
     .await
 }
 
-/// Whether this machine can become what the user chose. Makes nothing.
+/// Whether this machine can become what the user chose. `old`: the host of the hub that was set up here by hand, which
+/// has the ports now. Makes nothing.
 #[tauri::command]
-async fn check(desk: State<'_, Desk>, models_dir: String, host: bool) -> Answer<()> {
-    aside(desk, move |desk| ready_for(&desk.paths, Some(&models_dir), host)).await?
+async fn check(desk: State<'_, Desk>, models_dir: String, host: bool, old: bool) -> Answer<()> {
+    aside(desk, move |desk| {
+        ready_for(&desk.paths, Some(&models_dir), host && !old)?;
+        if old {
+            desk.ask("check-old", json!({}))?;
+        }
+        Ok(())
+    })
+    .await?
 }
 
 /// The firewall step: Windows asks the user for administrator rights.
@@ -193,7 +201,8 @@ async fn begin(desk: State<'_, Desk>, models_dir: String) -> Answer<Value> {
 /// Runs the hub that was set up here by hand, instead of its scheduled tasks. The runner gives it a time to get ready
 /// and otherwise brings the old one back.
 #[tauri::command]
-async fn adopt(desk: State<'_, Desk>, models_dir: String) -> Answer<()> {
+async fn adopt(auto: State<'_, Autostart>, desk: State<'_, Desk>, models_dir: String) -> Answer<()> {
+    let auto = auto.inner().clone();
     aside(desk, move |desk| {
         let done = desk.write(false, |desk| {
             if !desk.paths.look_at_firewall() {
@@ -201,11 +210,15 @@ async fn adopt(desk: State<'_, Desk>, models_dir: String) -> Answer<()> {
                 return Err(Refusal::new("lan_closed", "the firewall step comes first"));
             }
             ready_for(&desk.paths, Some(&models_dir), false)?; // its ports are taken: by the old hub
+            if !auto.take() {
+                return Err(Refusal::new("no_autostart", "the hub would be gone after the next start of the PC"));
+            }
             let done = desk
                 .ask("take-over", json!({"models_dir": models_dir}))
                 .and_then(|done| ports_are_free(&desk.paths, 15).map(|()| done));
             if done.is_err() {
                 desk.ask("give-back", json!({})).map_err(|why| Refusal::new("not_given_back", why.text))?;
+                auto.undo();
             }
             done
         });
@@ -258,8 +271,8 @@ async fn change(
 
 /// Returns what the system says afterwards.
 #[tauri::command(async)]
-fn autostart(app: AppHandle, desk: State<'_, Desk>, on: bool) -> bool {
-    let is = || app.autolaunch().is_enabled().unwrap_or(false);
+fn autostart(auto: State<'_, Autostart>, desk: State<'_, Desk>, on: bool) -> bool {
+    let is = || auto.is_on();
     if is() != on {
         let _ = desk.send.send(Input::Do(Command::Autostart)); // the tray's tick follows
         for _ in 0..20 {
@@ -296,6 +309,7 @@ fn act(desk: State<'_, Desk>, name: &str) {
         "logs" => Command::Logs,
         "files" => Command::Files,
         "promote" => Command::Promote,
+        "leave" => Command::Leave,
         _ => return,
     };
     let _ = desk.send.send(Input::Do(command));

@@ -372,6 +372,13 @@ def _switch(command):
         return ["?"]
 
 
+def check_old():
+    """Whether take_over can work, as far as looking tells. Changes nothing, so it comes before any question."""
+    if problems := _problems(core.hub_dir()):
+        raise core.HubError("config_incompatible", "; ".join(problems))
+    _task_rows()
+
+
 def take_over(models_dir):
     """adopt, and switch the old tasks off -> their names. What was there is written down first: until `keep`, give_back
     can undo all of it, also after a crash."""
@@ -427,6 +434,7 @@ VERBS = {
     "discover": lambda d: {"hubs": core.discover()},
     "init": lambda d: init(d.get("models_dir"), int(d.get("port", pairing.NATS_PORT))) or {},
     "adopt": lambda d: {"tasks": adopt(d.get("models_dir"))},
+    "check-old": lambda d: check_old() or {},
     "take-over": lambda d: {"tasks": take_over(d.get("models_dir"))},
     "give-back": lambda d: give_back() or {},
     "keep": lambda d: keep() or {},

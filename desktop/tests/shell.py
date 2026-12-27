@@ -59,9 +59,11 @@ elif verb == "check-host":
     if (state / "newer.txt").exists():
         role.write_text("worker")
     answer = {"role": role.read_text()}
-elif verb == "take-over":
+elif verb == "check-old":
     if (state / "half.txt").exists():
         refuse_with("config_incompatible", "hub-key.pem is missing")
+    answer = {}
+elif verb == "take-over":
     record.write_text('{"v": 1, "pending": true}')
     if (state / "denied.txt").exists():
         refuse("tasks_denied")
@@ -208,10 +210,11 @@ def free_ports():
 class App:
     """The app, its events in `events`, and `state`, the last one of kind "state"."""
 
-    def __init__(self, bundle, state, *args, port=None, env=None, list_file=True):
+    def __init__(self, bundle, state, *args, port=None, env=None, list_file=True, exe=None):
         self.folder, self.port = Path(state), port or free_ports()
         self.folder.mkdir(parents=True, exist_ok=True)
-        argv = [str(EXE), "--bundle", str(bundle), "--state-dir", str(state), "--port-base", str(self.port)]
+        argv = [str(exe or EXE), *(["--bundle", str(bundle)] if bundle else []), "--state-dir", str(state),
+                "--port-base", str(self.port)]
         argv += ["--processes", str(bundle / "processes.json")] if list_file else []
         self.t0 = time.monotonic()
         self.process = subprocess.Popen([*argv, *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE,

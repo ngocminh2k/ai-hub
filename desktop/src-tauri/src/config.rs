@@ -71,6 +71,8 @@ pub struct Shipped {
     pub opener: Option<Vec<String>>,
     /// For tests: not the firewall of the machine they run on.
     pub firewall: Option<Double>,
+    /// For tests: a file instead of the entry of the user who runs them.
+    pub autostart: Option<PathBuf>,
     /// For tests: how long an adopted hub has to get ready.
     pub trial_seconds: Option<u64>,
 }

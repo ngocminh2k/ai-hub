@@ -1,0 +1,19 @@
+{
+  "bundle": {
+    "active": true,
+    "targets": ["app", "dmg"],
+    "resources": {
+      "target/package/Contents/Resources/python/": "python/",
+      "target/package/Contents/Resources/app/": "app/"
+    },
+    "macOS": {
+      "minimumSystemVersion": "13.3",
+      "signingIdentity": "-",
+      "hardenedRuntime": false,
+      "files": {
+        "MacOS/nats-server": "target/package/Contents/MacOS/nats-server",
+        "MacOS/uv": "target/package/Contents/MacOS/uv"
+      }
+    }
+  }
+}
