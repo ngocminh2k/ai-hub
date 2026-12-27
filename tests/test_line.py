@@ -725,6 +725,21 @@ def test_removing_a_model_removes_its_line_only(shared):
     shared.play(t)
 
 
+def test_the_jobs_of_a_removed_model_say_why_and_the_running_one_ends(shared):
+    async def t(hub, key):
+        desk, w = await hub.desk(), await hub.line(key)
+        first, _ = await desk.put(key, "A", {})
+        second, _ = await desk.put(key, "A", {})
+        running = (await take(w))[0]
+        for _ in range(2):
+            await desk.remove(key, running=False)
+        assert (await desk.job(second))["reason"] == "model_removed"
+        assert (await desk.job(first))["state"] == "running"
+        await w.finish(running, answer("x"))
+        assert (await desk.job(first))["ok"] and (await desk.job(second))["reason"] == "model_removed"
+    shared.play(t)
+
+
 def test_direct_calls_of_a_removed_model_are_told(shared):
     async def t(hub, key):
         desk, w = await hub.desk(), await hub.line(key)

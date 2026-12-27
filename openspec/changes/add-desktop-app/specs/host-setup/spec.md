@@ -162,7 +162,7 @@ Khi chưa có model và dịch vụ nào, giao diện SHALL chỉ ra việc nên
 - **THEN** giao diện báo đó là lỗi, không phải "chưa cài"
 
 ### Requirement: Chỉ cho người dùng cách gọi hub
-Giao diện SHALL cho xem và chép địa chỉ gốc cùng key để dùng trong phần mềm khác, nêu riêng địa chỉ LAN và địa chỉ Tailscale nếu có. Key MUST được che cho tới khi người dùng bấm hiện.
+Giao diện SHALL cho xem và chép địa chỉ gốc cùng key để dùng trong phần mềm khác, nêu riêng địa chỉ LAN và địa chỉ Tailscale nếu có. Key dạng chữ MUST được che cho tới khi người dùng bấm hiện; mã QR đăng nhập hiện sẵn như mẫu đã duyệt, vì người xem được trang đã đăng nhập.
 
 #### Scenario: Lấy key để gọi API
 - **WHEN** người dùng mở thẻ "Dùng từ phần mềm khác"

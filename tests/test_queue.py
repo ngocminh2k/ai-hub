@@ -19,6 +19,12 @@ from hub import cli, core, line, worker
 ROOT = Path(__file__).resolve().parent.parent
 
 
+@pytest.fixture(autouse=True)
+def nothing_wanted(monkeypatch):
+    """An adapter with `install_id` stands for an installed model here: there is no `want` that could name it."""
+    monkeypatch.setattr(router, "models_admin", None)
+
+
 class Model:
     """Runs one job after the other. hold: a job does not end while this is True."""
     actions = ["go"]
@@ -127,6 +133,17 @@ def test_a_direct_call_waits_behind_a_job_that_was_there_first(hub):
         code, _, raw = answer.result(10)
     assert code == 200 and json.loads(raw)["n"] == 3
     assert model.ran == [1, 2, 3]
+
+
+def test_a_direct_call_to_an_idle_model_starts_at_once(hub):
+    """Its ticket is written by the worker itself: the loop must be told, not find it at the next look."""
+    serving(hub, Model())
+    took = []
+    for _ in range(7):
+        started = time.monotonic()
+        assert direct(hub)["ok"]
+        took.append(time.monotonic() - started)
+    assert statistics.median(took) < worker.WAIT / 4, took
 
 
 def test_health_does_not_wait_for_the_running_job(hub):

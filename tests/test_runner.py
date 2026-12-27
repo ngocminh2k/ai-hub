@@ -529,3 +529,18 @@ def test_killing_the_owner_ends_the_model_and_what_it_started(tmp_path):
         for pid in pids:
             if alive(pid):
                 os.kill(pid, signal.SIGTERM)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_it_says_when_it_is_loaded_and_how_much_memory_it_takes(tmp_path, kind):
+    m, said = Model(kind, tmp_path), []
+    m.a.on_loaded = lambda: said.append("loaded")
+
+    async def body():
+        assert m.a.memory_mb() is None
+        await m.job("one")
+        await m.job("two")
+        assert said == ["loaded"] and 1 < m.a.memory_mb() < 1000
+        await m.a.unload()
+        assert m.a.memory_mb() is None
+    m.go(body)

@@ -1,19 +1,19 @@
 """add-model-install tasks 4.3 and 4.4 (specs/hub-llm): chat and embeddings with a model the hub installed. Real router,
 registry, worker and hub/runner.py on a throwaway nats-server; llama-server is fake_llama_server.py."""
-import asyncio, base64, json, os, socket, subprocess, sys, threading, time
+import asyncio, base64, json, os, re, socket, subprocess, sys, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from fakes import FakeUpstream, call, free_port
+from fakes import FakeUpstream, call
 from test_machines import hub, nothing  # noqa: F401 (hub is a fixture)
 from test_queue import Model
 from test_router import AUTH, KEY
 from test_runner import llama
 import router
-from hub import core, files, line, serve
+from hub import core, files, serve
 
 ROOT = Path(__file__).resolve().parent.parent
 INSTALL, CHAT = "a" * 32, "/v1/chat/completions"
@@ -230,6 +230,67 @@ def test_models_lists_what_was_ready_once_with_its_machines(hub, pc, wanted):
     assert silent["machines"][0]["machine"] == "PC-B"
     wanted.clear()  # removed: gone at once, although its machine still says it is there
     assert hub.get("/v1/models")["data"] == []
+
+
+def test_the_router_follows_its_models_before_anyone_asks(hub, wanted):
+    over = threading.Event()
+    keeper = threading.Thread(target=router._keep_desk, args=(over,))
+    keeper.start()
+    try:
+        hub.until(lambda: router._wanted == wanted)
+    finally:
+        over.set()
+        keeper.join(5)
+
+
+# ---- the paths of gateway/models_admin.py ----
+
+def admin(hub, method="POST", path="/v1/admin/models?rev=1", body=None, headers=AUTH):
+    code, head, raw = call(hub.port, method, path, body, headers)
+    return code, head, json.loads(raw) if raw else None
+
+
+@pytest.fixture
+def handled(hub, monkeypatch):
+    """The answer that models_admin.handle gives, and how it was called."""
+    seen = SimpleNamespace(calls=[], answer=(202, {"name": "tiny"}))
+
+    async def handle(nc, method, path, body, source):
+        seen.calls.append((method, path, body, source))
+        if isinstance(seen.answer, Exception):
+            raise seen.answer
+        return seen.answer
+    monkeypatch.setattr(router, "models_admin", SimpleNamespace(handle=handle))
+    monkeypatch.setattr(router, "ROUTES", [(["POST", "DELETE"], re.compile("/v1/admin/models"), "models_admin")])
+    return seen
+
+
+def test_the_admin_paths_are_passed_on_with_the_key_only(hub, handled):
+    code, head, out = admin(hub, body={"repo": "a/b"})
+    assert (code, out, head["cache-control"]) == (202, {"name": "tiny"}, "no-store")
+    assert handled.calls == [("POST", "/v1/admin/models?rev=1", {"repo": "a/b"}, "127.0.0.1")]
+    handled.answer = 204, None
+    assert admin(hub, "DELETE")[::2] == (204, None) and handled.calls.pop()[2] is None
+    code, _, out = admin(hub, headers={})
+    assert (code, out["error"]["reason"]) == (401, "bad_key")
+    for body in (b"[1]", b"{", b"{" + b" " * 70000 + b"}"):
+        code, _, out = admin(hub, body=body)
+        assert (code, out["error"]["reason"]) == (422, "bad_request")
+    assert len(handled.calls) == 1
+
+
+def test_an_error_of_the_admin_paths_has_the_shape_of_the_router(hub, handled):
+    handled.answer = 409, {"reason": "changed", "message": "look again", "model": {"rev": 2}}
+    wanted_error = {"message": "look again", "type": "router_error", "code": 409, "reason": "changed",
+                    "details": {"model": {"rev": 2}}}
+    code, _, out = admin(hub)
+    assert (code, out) == (409, {"error": wanted_error})
+    handled.answer = router.HubError(409, "look again", "changed")
+    handled.answer.details = {"model": {"rev": 2}}
+    assert admin(hub)[2] == out
+    handled.answer = RuntimeError("C:/secret/folder")
+    code, _, out = admin(hub)
+    assert (code, out["error"]["reason"]) == (503, "hub_unreachable") and "secret" not in str(out)
 
 
 # ---- nothing is fetched, nothing is opened ----

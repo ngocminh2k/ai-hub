@@ -6,7 +6,7 @@ from functools import partial
 from pathlib import Path, PurePath
 from nats.js.api import ConsumerConfig
 from nats.errors import TimeoutError as NatsTimeout
-from . import appchannel, core, files, handover, identity, vram as gpu
+from . import appchannel, core, files, handover, identity, models, serve, vram as gpu
 from .line import OLD, Line, caller
 
 MARGIN = 500  # MB that must stay free on top of what a model declares (adapter.vram_mb)
@@ -88,6 +88,7 @@ class Worker:
         self.load = asyncio.Lock()                # one model loads at a time on this GPU
         self.whole = None                         # the Slot that waits for the whole card: no other one starts a job
         self.cpu_warned = set()                   # loads on CPU already reported
+        self.installer = None                     # of a machine with a worker.json, once started
         # key -> Slot. The key is the install id of a model installed by the hub, else the adapter's name; its line is
         # named by it
         self.slots, self.used = {}, {}            # used: end of the last job, the longest idle is unloaded first
@@ -158,6 +159,8 @@ class Worker:
                                                     config=ConsumerConfig(ack_wait=HOUR))
             slot.subs.append(await self.nc.subscribe(core.job_subject(slot.key), cb=queued))
             slot.subs.append(await self.nc.subscribe(core.run_subject(slot.name), queue=slot.name, cb=run))
+        else:
+            slot.subs += await serve.open(self, slot)
         for _ in range(self.concurrency):
             slot.keep(asyncio.create_task(self._serve(slot)))
 
@@ -276,7 +279,7 @@ class Worker:
             {"v": 1, "id": self.id, "run_id": self.run_id, "name": self.machine, "os": OS,
              "version": identity.VERSION, "gpu": card, "ram_mb": self.ram,
              "disk_free_mb": disk_free_mb(self.me["models_dir"]), "accept_installs": self.me["accept_installs"],
-             "via": via(self.nc), "features": []}))
+             "via": via(self.nc), **(await self.installer.features() if self.installer else {"features": []})}))
 
     async def _on_set(self, msg):
         """A change from the management page: saved here first, then answered."""
@@ -424,7 +427,16 @@ class Worker:
             await self.load.acquire()
         finally:
             slot.waiting.discard(task)
-        try:  # the lock is held to the end of the job: adapters do not say when loading is over
+        held = True
+
+        def release():
+            nonlocal held
+            if held:
+                held = False
+                self.load.release()
+        try:  # held to the end of the job, but by a model that says when it has all its memory
+            if full := getattr(slot.adapter, "FULL", False):
+                slot.adapter.on_loaded = release
             seen = {t.id for t in tickets}
             tickets, later, unacked, now = await self._look(slot)  # again: the waits can be long
             if (seen or new) and not seen & {t.id for t in tickets} and now - seq >= new:
@@ -438,7 +450,9 @@ class Worker:
                 room = await self._room(slot.key, need, unload=bool(tickets or later))
             return room and await self._take(slot, later, unacked)
         finally:
-            self.load.release()
+            if full:
+                slot.adapter.on_loaded = None
+            release()
 
     async def _quiet(self, slot):
         """Until no other model runs a job or loads -> False when nothing waits for this one any more."""
@@ -572,6 +586,9 @@ class Worker:
             await self._identify()
         for slot in list(self.slots.values()):
             await self._open(slot)
+        if self.home:
+            self.installer = models.Installer(self)
+            self.installer.start()
         self.tasks.append(asyncio.create_task(self._heartbeat()))
         await self.nc.flush()
 
@@ -579,6 +596,8 @@ class Worker:
         """Take no new job and wait up to `seconds` for those running -> True when all of them ended. The direct calls
         that wait are told."""
         self.draining = True
+        if self.installer:
+            await self.installer.stop()
         for s in [*self.subs, *(s for slot in self.slots.values() for s in slot.subs)]:
             await s.unsubscribe()
         self.subs = []
@@ -588,6 +607,8 @@ class Worker:
         return not work or not (await asyncio.wait(work, timeout=seconds))[1]
 
     async def stop(self):
+        if self.installer:
+            await self.installer.stop()
         for s in [*self.subs, *(s for slot in self.slots.values() for s in slot.subs)]:
             await s.unsubscribe()
         tasks = [*self.tasks, *(t for slot in self.slots.values() for t in slot.tasks)]

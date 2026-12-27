@@ -85,7 +85,7 @@ def fleet(env, monkeypatch):  # noqa: F811
                 return SimpleNamespace(data=core.enc({"ok": False}))
             row = next(m for m in machines if m["id"] == subject.split(".")[2])
             row.update(asked)
-            return SimpleNamespace(data=core.enc({"ok": True, "name": row["name"], "accept_installs": row["accept_installs"]}))
+            return SimpleNamespace(data=core.enc({"ok": True, **{k: row[k] for k in ("name", "accept_installs")}}))
         return await plain(subject, data, timeout)
     monkeypatch.setattr(env.nc, "request", request)
     return SimpleNamespace(machines=machines, changes=changes, state=state, new=lambda: machines.append(
@@ -128,8 +128,8 @@ def test_a_login_link(env):  # noqa: F811
 
 
 def test_machines_and_the_queue(env, fleet, monkeypatch):  # noqa: F811
-    job = {"model": "qwen", "machine": None, "caller": "viet-truyen", "state": "waiting", "wait_seconds": 20, "seconds": 3,
-           "cancellable": True}
+    job = {"model": "qwen", "machine": None, "caller": "viet-truyen", "state": "waiting", "wait_seconds": 20,
+           "seconds": 3, "cancellable": True}
     jobs = [{**job, "id": "1" * 32, "state": "running", "machine": "PC", "ahead": 0, "cancellable": False},
             {**job, "id": "2" * 32, "ahead": 1}, {**job, "id": "3" * 32, "ahead": 2, "wait_seconds": None}]
 
@@ -182,6 +182,7 @@ def test_inviting_a_machine(env, fleet, monkeypatch, isolated_hub, tmp_path):  #
 
 def test_with_the_keyboard_only_and_readable(env, fleet):  # noqa: F811
     ok(env.nine, "GET", "/v1/models", body={"data": [{"id": "cx/a"}]})
-    ok(env.nine, "POST", "/v1/chat/completions", headers={"Content-Type": "text/event-stream"}, chunks=[
-        b"data: " + json.dumps({"choices": [{"delta": {"content": "hello"}, "finish_reason": "stop"}]}).encode() + b"\n\n"])
+    answer = json.dumps({"choices": [{"delta": {"content": "hello"}, "finish_reason": "stop"}]}).encode()
+    ok(env.nine, "POST", "/v1/chat/completions", headers={"Content-Type": "text/event-stream"},
+       chunks=[b"data: " + answer + b"\n\n"])
     drive("keyboard", env)

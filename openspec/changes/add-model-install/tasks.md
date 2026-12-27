@@ -21,17 +21,17 @@ Task nào thêm đường dẫn API thì sửa luôn `docs/API.md`, `docs/openap
 
 - [x] 3.1 `hub/runner.py`: lớp `Served` với hai kiểu `llama` và `recipe`; kiểm chứng: các test vòng đời của năm adapter cũ xanh khi chạy trên lớp này; test tham số và môi trường của `llama-server` đúng mục 8
 - [x] 3.2 `Slot`, `add`, `remove` trong `hub/worker.py` theo mục 9; kiểm chứng: toàn bộ `tests/test_vram_pull.py` và `tests/test_worker_jobs.py` xanh không sửa; test thêm và bớt model trong lúc model khác đang chạy
-- [ ] 3.3 `hub/models.py`: `want` có `hub_id`, `have`, vòng đối chiếu, kho tự lành; kiểm chứng: test cho "Lệnh đúng hub, đúng máy, đúng lần cài" và "Model khoá vào máy" xanh, gồm xoá cả kho `AIMODELS` sau một lần gỡ, và máy chủ mới cầm `models.json` cũ hơn các máy
-- [ ] 3.4 Cài: tải bộ chạy, dựng môi trường, chạy thử, đo VRAM; kiểm chứng: test cho "Máy tự tải và tự kiểm" và "Đúng phiên bản đã xem" xanh, gồm tắt worker ở **từng** trạng thái của mục 3
-- [ ] 3.5 Gỡ và chuyển máy theo mục 10; kiểm chứng: test cho "Gỡ và chuyển máy" xanh, gồm đủ năm dòng trong bảng tình huống và router chết giữa lúc dọn hàng đợi
-- [ ] 3.6 Token Hugging Face một lần cho cả hub, và máy không nhận lệnh cài; kiểm chứng: test cho "Model cần xin quyền" và "Chủ máy từ chối được" xanh, token không có trong nhật ký, trong kho NATS hay trên đĩa của máy tải
+- [x] 3.3 `hub/models.py`: `want` có `hub_id`, `have`, vòng đối chiếu, kho tự lành; kiểm chứng: test cho "Lệnh đúng hub, đúng máy, đúng lần cài" và "Model khoá vào máy" xanh, gồm xoá cả kho `AIMODELS` sau một lần gỡ, và máy chủ mới cầm `models.json` cũ hơn các máy
+- [x] 3.4 Cài: tải bộ chạy, dựng môi trường, chạy thử, đo VRAM; kiểm chứng: test cho "Máy tự tải và tự kiểm" và "Đúng phiên bản đã xem" xanh, gồm tắt worker ở **từng** trạng thái của mục 3
+- [x] 3.5 Gỡ và chuyển máy theo mục 10; kiểm chứng: test cho "Gỡ và chuyển máy" xanh, gồm đủ năm dòng trong bảng tình huống và router chết giữa lúc dọn hàng đợi
+- [x] 3.6 Token Hugging Face một lần cho cả hub, và máy không nhận lệnh cài; kiểm chứng: test cho "Model cần xin quyền" và "Chủ máy từ chối được" xanh, token không có trong nhật ký, trong kho NATS hay trên đĩa của máy tải
 
 ## 4. Đường gọi
 
 - [x] 4.1 Router giữ một kết nối NATS, `ai.wake`, nhớ danh sách 9router theo mục 14; kiểm chứng: test cho "Việc được nhận ngay", "Không chờ nhường khi không có ai để nhường" và "Đọc trạng thái nhanh" xanh, toàn bộ test router cũ vẫn xanh
-- [ ] 4.2 `/v1/admin/models…` theo mục 13; kiểm chứng: test cho "Quản lý từ máy nào cũng được mà không đè nhau" và mọi `reason` trong bảng xanh, gồm hai lệnh cài cùng lúc và hai trang cùng sửa một model
-- [ ] 4.3 `ai.http.<install_id>` trong worker theo mục 11; kiểm chứng: test cho "Dùng chung card đồ hoạ an toàn", "Dừng khi khách bỏ đi", "Không để model tự ra mạng" và "Máy chạy model không mở thêm cổng" xanh
-- [ ] 4.4 Router: tìm tên trong hub trước, trả từng phần, embedding, `/v1/models` ghép `want` theo mục 12; kiểm chứng: test cho "Gọi như OpenAI" và "Không ảnh hưởng model đang có" xanh, gồm ảnh 5 MB và worker chết giữa câu
+- [x] 4.2 `/v1/admin/models…` theo mục 13; kiểm chứng: test cho "Quản lý từ máy nào cũng được mà không đè nhau" và mọi `reason` trong bảng xanh, gồm hai lệnh cài cùng lúc và hai trang cùng sửa một model
+- [x] 4.3 `ai.http.<install_id>` trong worker theo mục 11; kiểm chứng: test cho "Dùng chung card đồ hoạ an toàn", "Dừng khi khách bỏ đi", "Không để model tự ra mạng" và "Máy chạy model không mở thêm cổng" xanh
+- [x] 4.4 Router: tìm tên trong hub trước, trả từng phần, embedding, `/v1/models` ghép `want` theo mục 12; kiểm chứng: test cho "Gọi như OpenAI" và "Không ảnh hưởng model đang có" xanh, gồm ảnh 5 MB và worker chết giữa câu
 - [x] 4.6 `hub/line.py` và worker theo mục 16: luật chọn, nhận việc, còn sống, lời gọi thẳng, model cần cả card, D3 hết giờ. **Làm ngay sau 3.2 và 4.1, trước 3.3**; kiểm chứng: test cho mọi scenario của `hub-queue` thuộc phần worker xanh với NATS thật, gồm hai worker cùng tranh một việc, tắt ngang worker giữa việc, và D3 giả trả lời muộn; toàn bộ test worker cũ xanh
 - [x] 4.7 Router và API theo mục 16: `state`, `ahead`, `wait_seconds`, `deadline_seconds`, `DELETE`, `X-AI-Client`, sống chung với máy bản cũ; kiểm chứng: test cho phần còn lại của `hub-queue` xanh; toàn bộ test router cũ xanh; đo lại "Việc được nhận ngay"
 - [ ] 4.5 Đo trên hai máy thật trong LAN; kiểm chứng: đạt mọi mức của `hub-speed` và mức 100 ms của `hub-llm`, có bảng số

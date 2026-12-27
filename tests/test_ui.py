@@ -11,7 +11,8 @@ import router
 from hub import core
 
 ROOT = Path(__file__).resolve().parent.parent
-KINDS = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8"}
+KINDS = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+         ".css": "text/css; charset=utf-8"}
 TYPES = {name: KINDS[Path(name).suffix] for name in (
     "index.html", "app.js", "app.css", "lib.js", "overview.js", "qr.js", "try.js", "try.css")}
 PATHS = {("/" if name == "index.html" else f"/ui/{name}"): name for name in TYPES}

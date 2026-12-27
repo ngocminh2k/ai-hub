@@ -391,9 +391,14 @@ class Desk(_Tickets):
                 return
         raise core.HubError("already_done", "the job has ended")
 
-    async def remove(self, line):
-        """The model is gone: so are its tickets, those that run too. May be repeated."""
+    async def remove(self, line, running=True):
+        """The model is gone: so are its tickets, and the jobs that waited say why. running=False: what runs may end.
+        May be repeated."""
         for t in [t for t in self.tickets.values() if t.line == line]:
+            if t.state == "waiting" and not t.only:  # the result first: with one, no machine starts it any more
+                await self._store(t.id, {"ok": False, "error": "the model was removed", "reason": "model_removed"})
+            elif not running:
+                continue
             await self.kv.delete(t.key)
             await self.kv.delete(f"b.{t.id}")
             self.tickets.pop(t.id, None)
@@ -535,6 +540,7 @@ class Line(_Tickets):
             async with self.lock:
                 self._check(self.line, caller)
                 t = await self._write(Ticket(self.line, jid, 0, caller, only=self.machine))
+                self.changed.set()  # the watch says nothing of a ticket that is known already
             await asyncio.wait({done}, timeout=seconds)
             if done.done() or not await self._sure(self._withdraw, self.tickets.get(jid, t)):
                 return await done

@@ -128,6 +128,10 @@ SERVED = {(m, p) for methods, paths in (
     ("DELETE", [f"/v1/jobs/{JOB}"]),
     ("PATCH", [f"/v1/admin/machines/{JOB}"]),
     ("POST GET DELETE", ["/v1/admin/invite"]),
+    ("GET POST", ["/v1/admin/models"]),
+    ("POST", ["/v1/admin/models/inspect", "/v1/admin/models/adopt"]),
+    ("PATCH DELETE", [f"/v1/admin/models/{JOB}"]),
+    ("PUT DELETE", ["/v1/admin/hf-token"]),
 ) for m in methods.split() for p in paths} | D3
 
 

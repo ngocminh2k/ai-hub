@@ -211,31 +211,41 @@ def test_health_without_key(gateway):
                                              "vram_total_mb": None, "vram_free_mb": None, "device": None}]}
 
 
-def test_fourth_concurrent_request_is_429(gateway):
-    release = threading.Event()
-
+def slow_d3(release, **row):
+    """D3 that does not answer before `release`. The fake answers synchronously: wait off the event loop."""
     def slow(payload):
         release.wait(10)
         return {"ok": 1}
-
-    nc = d3_nc(d3=slow)
+    nc = FakeNC(rows=[{**FakeNC.row("d3", "ready"), **row}], d3=slow)
     original = nc.request
 
-    async def request(subject, data, timeout=1):  # the fake answers synchronously; wait off the event loop
+    async def request(subject, data, timeout=1):
         if subject.endswith(".list"):
             return await original(subject, data, timeout)
         return await asyncio.to_thread(lambda: asyncio.run(original(subject, data, timeout)))
-
     nc.request = request
-    port = gateway(nc)
+    return nc
+
+
+def calls_at_once(port, nc, count):
+    """-> (threads, their statuses) once `count` calls have reached D3."""
     results = []
-    threads = [threading.Thread(target=lambda: results.append(systemone(port)[0])) for _ in range(3)]
+    threads = [threading.Thread(target=lambda: results.append(systemone(port)[0])) for _ in range(count)]
     for t in threads:
         t.start()
     for _ in range(100):
-        if len(nc.sent) == 3:
+        if len(nc.sent) == count:
             break
         time.sleep(0.05)
+    assert len(nc.sent) == count
+    return threads, results
+
+
+def test_fourth_concurrent_request_is_429(gateway):
+    """The queue of an old worker."""
+    release = threading.Event()
+    port = gateway(nc := slow_d3(release))
+    threads, results = calls_at_once(port, nc, 3)
     started = time.monotonic()
     code, headers, _ = systemone(port)
     assert (code, headers["retry-after"]) == (429, "30") and time.monotonic() - started < 2
@@ -243,6 +253,18 @@ def test_fourth_concurrent_request_is_429(gateway):
     for t in threads:
         t.join(10)
     assert results == [200, 200, 200]
+    assert systemone(port)[0] == 200  # the places are free again
+
+
+def test_with_the_new_line_the_gateway_has_no_limit_of_its_own(gateway):
+    """hub/line.py limits every program by itself: one that sends much must not shut the others out."""
+    release = threading.Event()
+    port = gateway(nc := slow_d3(release, queue=2))
+    threads, results = calls_at_once(port, nc, 6)
+    release.set()
+    for t in threads:
+        t.join(10)
+    assert results == [200] * 6
 
 
 @pytest.mark.parametrize("rows", [[], [FakeNC.row("d3", "offline")], [FakeNC.row("d3", "ready", age=99)]])

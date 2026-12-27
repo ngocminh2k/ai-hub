@@ -31,16 +31,16 @@ Task nào thêm đường dẫn API thì sửa luôn `docs/API.md`, `docs/openap
 - [ ] 3.1 (xong trên Windows; Mac mới kiểm kiểu, chờ GitHub Actions) Khung Tauri: một bản duy nhất, giữ tiến trình theo `processes.json`, `--guard`, nhật ký xoay, `--headless`; kiểm chứng: test cho "Giữ hub luôn chạy" xanh với tiến trình giả, trên cả hai hệ máy
 - [ ] 3.2 (xong trên Windows; Mac mới kiểm kiểu, chờ GitHub Actions) Khay hệ thống, tự chạy cùng máy, báo bản mới; kiểm chứng: test cho "Khay hệ thống cho biết tình trạng" và "Biết khi có bản mới" xanh, có ảnh chụp ba tình trạng
 - [ ] 3.3 (xong trên Windows; Mac mới kiểm kiểu, chờ GitHub Actions) Cửa sổ mở trang quản lý bằng link đăng nhập; kiểm chứng: test cho "Giao diện trong cửa sổ riêng" xanh, gồm key cũ trong `localStorage` và chương trình khác chiếm cổng 8131 khi router chết
-- [ ] 3.4 Kiểm cổng và ổ đĩa, màn hình chọn vai trò và "Máy này"; kiểm chứng: test cho "Chọn vai trò ở lần đầu" và "Dừng sớm và nói rõ khi không chạy được" xanh
-- [ ] 3.5 Tham gia bằng mã trong ứng dụng (cần 2.6 và 2.7), gồm `AI_HUB_HEADLESS_PAIR_PORT` chỉ khi `--headless`; kiểm chứng: hai hồ sơ `--headless` ghép được với nhau trên một máy
+- [ ] 3.4 (xong trên Windows; Mac mới kiểm kiểu, chờ GitHub Actions) Kiểm cổng và ổ đĩa, màn hình chọn vai trò và "Máy này"; kiểm chứng: test cho "Chọn vai trò ở lần đầu" và "Dừng sớm và nói rõ khi không chạy được" xanh
+- [ ] 3.5 (xong trên Windows; Mac mới kiểm kiểu, chờ GitHub Actions) Tham gia bằng mã trong ứng dụng (cần 2.6 và 2.7), gồm `AI_HUB_HEADLESS_PAIR_PORT` chỉ khi `--headless`; kiểm chứng: hai hồ sơ `--headless` ghép được với nhau trên một máy
 - [ ] 3.6 Nhận hub đang chạy bằng tác vụ Windows; kiểm chứng: test cho "Hub dựng tay từ trước" xanh với tác vụ giả (`tests/faketasks.ps1`), gồm đường quay lại
 - [ ] 3.7 **Chặn phát hành:** trước khi có bước tường lửa này, máy chủ đã nghe ở `0.0.0.0`. Bộ cài Windows: NSIS cho riêng người dùng, WebView2 ngoại tuyến, `--firewall`, gỡ; kiểm chứng: test cho "Hỏi quyền ít nhất và giải thích trước" và "Gỡ được" xanh
 - [ ] 3.8 `.dmg` ký ad-hoc, `NSLocalNetworkUsageDescription`, "Chuẩn bị gỡ"; kiểm chứng: `codesign --verify --deep --strict` đạt trước và sau lần chạy đầu
-- [ ] 3.9 Nút "Biến máy này thành máy chủ" ở "Máy này", hộp xác nhận nêu ngày của bản sao và thứ không mang theo được, khay báo khi máy chủ đã đổi (cần 2.10); kiểm chứng: ba hồ sơ `--headless` trên một máy, giết máy chủ, thay, máy thứ ba tự nối sang
+- [ ] 3.9 (xong trên Windows; Mac mới kiểm kiểu, chờ GitHub Actions) Nút "Biến máy này thành máy chủ" ở "Máy này", hộp xác nhận nêu ngày của bản sao và thứ không mang theo được, khay báo khi máy chủ đã đổi (cần 2.10); kiểm chứng: ba hồ sơ `--headless` trên một máy, giết máy chủ, thay, máy thứ ba tự nối sang
 
 ## 4. Giao diện và tài liệu
 
-- [ ] 4.1 Trang quản lý theo mẫu đã duyệt: Tổng quan đọc `/v1/machines`, thẻ "Dùng từ phần mềm khác", thẻ "Mở từ máy khác" (link, QR), nút Mời, tên hub trên tiêu đề, đường nối LAN hay Tailscale của từng máy, "chưa cài" khác "hỏng"; bỏ link cứng tới cổng 18610 khi Muse chưa cài và câu nhắc Docker; kiểm chứng: test cho "Hub trống vẫn dễ hiểu" và "Chỉ cho người dùng cách gọi hub" xanh trong trình duyệt, dùng được bằng bàn phím
+- [x] 4.1 Trang quản lý theo mẫu đã duyệt: Tổng quan đọc `/v1/machines`, thẻ "Dùng từ phần mềm khác", thẻ "Mở từ máy khác" (link, QR), nút Mời, tên hub trên tiêu đề, đường nối LAN hay Tailscale của từng máy, "chưa cài" khác "hỏng"; bỏ link cứng tới cổng 18610 khi Muse chưa cài và câu nhắc Docker; kiểm chứng: test cho "Hub trống vẫn dễ hiểu" và "Chỉ cho người dùng cách gọi hub" xanh trong trình duyệt, dùng được bằng bàn phím
 - [ ] 4.2 Viết lại đầu `README.md` cho người lạ: tải, mở, dùng, ảnh chụp, cách qua SmartScreen và Gatekeeper, cách dùng qua Tailscale, và việc hub không dành cho Internet công khai; phần vận hành chuyển xuống dưới; kiểm chứng: một người ngoài dự án tải, mở và thấy hub chạy mà không hỏi (đủ bốn bước thì kiểm ở task 6.3 của đợt 2)
 - [ ] 4.3 `release.json`, `setup.bat`, `setup.command`; kiểm chứng: test cho "Người tải cả repo" xanh
 

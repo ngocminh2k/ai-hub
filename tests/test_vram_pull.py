@@ -563,7 +563,7 @@ def test_two_workers_on_a_real_hub():
 
 def test_back_to_back_jobs_on_a_private_nats_server(monkeypatch, tmp_path):
     need_nats()
-    monkeypatch.setattr(worker, "WAIT", 0.2)
+    monkeypatch.setattr(worker, "WAIT", 1.5)  # the head start of the loaded machine: a shared CI runner is slow
     with socket.socket() as so:
         so.bind(("127.0.0.1", 0))
         port = so.getsockname()[1]

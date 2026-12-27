@@ -20,6 +20,12 @@ from hub import core, line, worker
 INSTALL = "a" * 32
 
 
+@pytest.fixture(autouse=True)
+def nothing_wanted(monkeypatch):
+    """An adapter with `install_id` stands for an installed model here: there is no `want` that could name it."""
+    monkeypatch.setattr(router, "models_admin", None)
+
+
 class Model:
     actions = ["go"]
 

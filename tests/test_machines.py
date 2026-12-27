@@ -136,6 +136,16 @@ def test_a_windows_machine_without_a_model_is_listed_with_its_card(hub):
     assert hub.get("/v1/models")["data"] == []
 
 
+def test_the_list_says_where_the_hub_is_reached_but_only_with_the_key(hub, monkeypatch):
+    monkeypatch.setattr(core, "addresses", lambda: ["192.168.1.20", "100.64.0.7", "hub.example.ts.net"])
+    monkeypatch.setattr(router, "_names", None)
+    assert hub.get("/v1/machines")["addrs"] == ["192.168.1.20", "100.64.0.7", "hub.example.ts.net"]
+    monkeypatch.setattr(core, "addresses", list)  # asking runs tailscale: not for every look at the page
+    assert len(hub.get("/v1/machines")["addrs"]) == 3
+    for path in ("/v1/machines", "/v1/hub", "/health"):
+        assert b"192.168.1.20" not in call(hub.port, "GET", path)[2]
+
+
 def test_a_machine_without_a_gpu_is_listed_without_one(hub):
     hub.worker("a", measure=nothing)
     m, = hub.until(hub.machines)

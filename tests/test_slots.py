@@ -203,3 +203,32 @@ def test_an_installed_model_takes_no_file_names_from_the_sender(tmp_path, field)
         out = await queued(INSTALL, **{field: "C:/x"})
         assert not out["ok"] and field in out["error"] and not model.ran
     real(tmp_path, body)
+
+
+@pytest.mark.parametrize("full", [True, False])
+def test_the_next_model_may_load_once_one_has_all_its_memory(monkeypatch, full):
+    """llama.cpp takes its memory while it loads: its long answers do not keep other models out."""
+    nc, gpu = FakeNC(), Gpu(12000)
+
+    class Says(Model):
+        FULL = full
+
+        async def run(self, action, payload):
+            if full:
+                self.on_loaded()
+            return await super().run(action, payload)
+
+    async def body(ws):
+        hold = asyncio.Event()
+        await ws[0].add("a", Says("a", gpu, 1000, hold=hold))
+        await ws[0].add("b", Model("b", gpu, 1000))
+        nc.add_job("a", "j1")
+        assert await until(lambda: "start a" in gpu.log)
+        nc.add_job("b", "j2")
+        await settle()
+        assert await until(done(nc, "j2"), 1) == full and not nc.result("j1")
+        hold.set()
+        assert await until(done(nc, "j1")) and await until(done(nc, "j2"))
+        await settle()
+        assert not ws[0].load.locked()
+    run(monkeypatch, nc, body, ("m1", gpu, []))

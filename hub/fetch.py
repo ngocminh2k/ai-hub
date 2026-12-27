@@ -92,6 +92,7 @@ def download(repo, commit, files, folder, token=None, progress=None):
         done += n
         if progress:
             progress(done, total)
+    step(0)  # what is here already
 
     def room():
         folder.mkdir(parents=True, exist_ok=True)

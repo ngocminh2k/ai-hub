@@ -157,8 +157,10 @@ class Registry:
                 seen["past"].add(seen["beat"]["run_id"])  # ponytail: one entry per restart, gone with the registry
             self.machines[d["id"]] = {**seen, "beat": d, "seen": now}
         async def on_machines(m):
-            now = time.time()
-            rows = [{"id": mid, **{k: x["beat"].get(k) for k in MACHINE_FIELDS},
+            now, fields = time.time(), MACHINE_FIELDS
+            if b"install" in m.data:  # gateway/models_admin.py asks: with what decides about an install
+                fields += "features", "pair_again"
+            rows = [{"id": mid, **{k: x["beat"].get(k) for k in fields},
                      "online": now - x["seen"] <= self.ttl, "age": round(now - x["seen"], 1),
                      "duplicate_id": now - x["returned"] <= self.ttl}
                     for mid, x in self.machines.items()]

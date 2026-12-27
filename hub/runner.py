@@ -67,6 +67,20 @@ class _Child:
         # ponytail: on a Mac only the process itself ends here; what it started ends with the worker (--guard)
         self.p.kill()
 
+    def memory_mb(self):
+        """Most memory it had so far, with all it started; on a Mac what the process has now. None: unknown."""
+        if os.name != "nt":
+            try:
+                return int(subprocess.check_output(["ps", "-o", "rss=", "-p", str(self.p.pid)], timeout=5)) >> 10
+            except (OSError, subprocess.SubprocessError, ValueError):
+                return None
+        k = _kernel32()
+        own, job = (ctypes.c_uint64 * 9)(), (ctypes.c_uint64 * 18)()  # PROCESS_MEMORY_COUNTERS, _job's limits
+        k.K32GetProcessMemoryInfo(int(self.p._handle), own, ctypes.sizeof(own))
+        k.QueryInformationJobObject(self.job, 9, job, ctypes.sizeof(job), None)
+        # the weights of llama.cpp are mapped files: they are in the working set and not in what the job counts
+        return max(own[1], job[17]) >> 20 or None
+
     def wait(self):
         """After stop(): until the process is gone and its last lines are read."""
         self.p.wait()
@@ -80,6 +94,9 @@ def _kernel32():
     k.SetInformationJobObject.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32]
     k.AssignProcessToJobObject.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
     k.CloseHandle.argtypes = [ctypes.c_void_p]
+    k.K32GetProcessMemoryInfo.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32]
+    k.QueryInformationJobObject.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32,
+                                            ctypes.c_void_p]
     return k
 
 
@@ -103,6 +120,8 @@ def _job(process):
 class Served:
     """What the worker asks of an adapter: capability, vram_mb, actions, device, state(), run(), unload()."""
     LOAD_TIMEOUT, JOB_TIMEOUT = 600, 600
+    FULL = False  # True: once loaded it takes no more memory, so the next model may load
+    on_loaded = None  # called when a load is over; the worker sets it
 
     def __init__(self, name, vram_mb, actions):
         self.capability, self.vram_mb, self.actions = name, vram_mb, actions
@@ -132,6 +151,8 @@ class Served:
             try:
                 if not self._alive():
                     await self._start()
+                    if self.on_loaded:
+                        self.on_loaded()
                 yield self
             finally:
                 self.last = time.time()
@@ -154,6 +175,10 @@ class Served:
                     raise RuntimeError("model process exited") from None
                 raise
         return self._result(reply)
+
+    def memory_mb(self):
+        """MB of memory the loaded model takes, or None."""
+        return self.child.memory_mb() if self._alive() else None
 
     async def unload(self):
         """End the model process so its VRAM is free. Also during a load or a job, which then fails."""
@@ -200,6 +225,7 @@ class Served:
 
 class Llama(Served):
     """llama-server from `folder` (hub.tools.ensure), on 127.0.0.1 with a key of its own for every start."""
+    FULL = True
 
     def __init__(self, name, folder, model, *, context, vram_mb, device, kind="chat", mmproj=None):
         """kind: "chat" or "embedding"; device: "cuda", "metal" or "cpu" (no layer on a graphics card)."""

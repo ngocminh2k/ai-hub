@@ -240,6 +240,13 @@
            "items": {
             "$ref": "#/components/schemas/Machine"
            }
+          },
+          "addrs": {
+           "type": "array",
+           "items": {
+            "type": "string"
+           },
+           "description": "Địa chỉ của chính máy chủ hub: LAN, rồi địa chỉ và tên Tailscale nếu có"
           }
          }
         },
@@ -264,6 +271,11 @@
            "via": "lan",
            "duplicate_id": false
           }
+         ],
+         "addrs": [
+          "192.168.1.20",
+          "100.64.0.7",
+          "may-chu.example.ts.net"
          ]
         }
        }
@@ -687,6 +699,1161 @@
     }
    }
   },
+  "/v1/admin/models": {
+   "get": {
+    "tags": [
+     "Chung"
+    ],
+    "operationId": "listInstalledModels",
+    "summary": "Các model cài trong LAN, tiến độ, máy giữ và các công thức có sẵn",
+    "responses": {
+     "200": {
+      "description": "Danh sách",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "hf_token": {
+           "type": "boolean",
+           "description": "Hub đã có token Hugging Face chưa"
+          },
+          "models": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/InstalledModel"
+           }
+          },
+          "recipes": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "properties": {
+             "name": {
+              "type": "string"
+             },
+             "title": {
+              "anyOf": [
+               {
+                "type": "string"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "license": {
+              "anyOf": [
+               {
+                "type": "string"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "commercial": {
+              "anyOf": [
+               {
+                "type": "boolean"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "vram_mb": {
+              "type": "integer"
+             },
+             "download_bytes": {
+              "type": "integer"
+             },
+             "installed": {
+              "type": "boolean"
+             }
+            }
+           }
+          }
+         }
+        },
+        "example": {
+         "hf_token": false,
+         "models": [
+          {
+           "name": "qwen3-8b-q4-k-m",
+           "rev": 1798300000000,
+           "repo": "Qwen/Qwen3-8B-GGUF",
+           "commit": "0123456789abcdef0123456789abcdef01234567",
+           "kind": "chat",
+           "runner": "llama",
+           "license": "apache-2.0",
+           "context": 8192,
+           "vram_mb": 6447,
+           "install_id": "db355835744b4828acc26d4fa7ac908f",
+           "machine": {
+            "id": "3f9c2b7a1d4e4f8a9b0c1d2e3f405162",
+            "name": "PC-A",
+            "online": true
+           },
+           "state": "downloading",
+           "bytes_done": 2100000000,
+           "bytes_total": 5027783488,
+           "error": null,
+           "move": null
+          }
+         ],
+         "recipes": []
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Sai hoặc thiếu key của router",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "Địa chỉ gọi không thuộc máy chủ, LAN hay Tailscale (reason not_local_network)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "hub_unreachable",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "Chung"
+    ],
+    "operationId": "installModel",
+    "summary": "Cài một model từ Hugging Face",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "repo": {
+          "type": "string"
+         },
+         "commit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$",
+          "description": "Đúng bản đã xem ở inspect"
+         },
+         "file": {
+          "type": "string",
+          "description": "options[].file; bỏ trống thì hub chọn"
+         },
+         "name": {
+          "type": "string"
+         },
+         "machine": {
+          "type": "string",
+          "description": "id của máy; bỏ trống thì hub chọn"
+         },
+         "context": {
+          "type": "integer",
+          "minimum": 512,
+          "maximum": 262144
+         }
+        },
+        "additionalProperties": false,
+        "required": [
+         "repo",
+         "commit"
+        ]
+       },
+       "example": {
+        "repo": "Qwen/Qwen3-8B-GGUF",
+        "commit": "0123456789abcdef0123456789abcdef01234567",
+        "file": "Qwen3-8B-Q4_K_M.gguf"
+       }
+      }
+     }
+    },
+    "responses": {
+     "202": {
+      "description": "Đã nhận; hỏi lại GET /v1/admin/models để xem tiến độ",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/InstalledModel"
+        },
+        "example": {
+         "name": "qwen3-8b-q4-k-m",
+         "rev": 1798300000000,
+         "repo": "Qwen/Qwen3-8B-GGUF",
+         "commit": "0123456789abcdef0123456789abcdef01234567",
+         "kind": "chat",
+         "runner": "llama",
+         "license": "apache-2.0",
+         "context": 8192,
+         "vram_mb": 6447,
+         "install_id": "db355835744b4828acc26d4fa7ac908f",
+         "machine": {
+          "id": "3f9c2b7a1d4e4f8a9b0c1d2e3f405162",
+          "name": "PC-A",
+          "online": true
+         },
+         "state": "downloading",
+         "bytes_done": 2100000000,
+         "bytes_total": 5027783488,
+         "error": null,
+         "move": null
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Sai hoặc thiếu key của router",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "Địa chỉ gọi không thuộc máy chủ, LAN hay Tailscale (reason not_local_network)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "no_machine (details.machines), not_eligible (details.machine)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "bad_request, bad_source, repo_not_found, unsupported, unsafe_file, bad_name, name_taken",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "502": {
+      "description": "hf_unreachable, hf_rate_limited: lỗi phía Hugging Face hoặc mạng",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "hub_unreachable",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/admin/models/inspect": {
+   "post": {
+    "tags": [
+     "Chung"
+    ],
+    "operationId": "inspectModel",
+    "summary": "Xem một link Hugging Face: chạy được không, nặng bao nhiêu, máy nào đủ. Không tải trọng số",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "source": {
+          "type": "string",
+          "description": "owner/name hoặc link https://huggingface.co/..."
+         },
+         "context": {
+          "type": "integer",
+          "minimum": 512,
+          "maximum": 262144
+         }
+        },
+        "additionalProperties": false,
+        "required": [
+         "source"
+        ]
+       },
+       "example": {
+        "source": "https://huggingface.co/Qwen/Qwen3-8B-GGUF"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Kết quả, kể cả khi không chạy được",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "repo": {
+           "type": "string"
+          },
+          "commit": {
+           "type": "string"
+          },
+          "author": {
+           "type": "string"
+          },
+          "runner": {
+           "anyOf": [
+            {
+             "type": "string"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "recipe": {
+           "anyOf": [
+            {
+             "type": "string"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "kind": {
+           "type": "string"
+          },
+          "unsupported": {
+           "anyOf": [
+            {
+             "type": "object",
+             "properties": {
+              "reason": {
+               "type": "string",
+               "enum": [
+                "needs_code",
+                "unknown_type",
+                "use_gguf"
+               ]
+              },
+              "message": {
+               "type": "string"
+              }
+             }
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "gated": {
+           "type": "boolean"
+          },
+          "access": {
+           "type": "boolean",
+           "description": "false: cần xin quyền hoặc cần token"
+          },
+          "license": {
+           "type": "object",
+           "properties": {
+            "id": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ]
+            },
+            "warning": {
+             "anyOf": [
+              {
+               "type": "string",
+               "enum": [
+                "missing",
+                "non_commercial",
+                "custom"
+               ]
+              },
+              {
+               "type": "null"
+              }
+             ]
+            },
+            "url": {
+             "type": "string"
+            }
+           }
+          },
+          "suggested_name": {
+           "anyOf": [
+            {
+             "type": "string"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "context": {
+           "anyOf": [
+            {
+             "type": "integer"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "context_max": {
+           "anyOf": [
+            {
+             "type": "integer"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "gguf_repos": {
+           "type": "array",
+           "items": {
+            "type": "string"
+           }
+          },
+          "options": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "properties": {
+             "file": {
+              "anyOf": [
+               {
+                "type": "string"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "quant": {
+              "anyOf": [
+               {
+                "type": "string"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "download_bytes": {
+              "type": "integer"
+             },
+             "vram_mb": {
+              "type": "integer"
+             },
+             "selected": {
+              "type": "boolean"
+             },
+             "suggested_machine": {
+              "anyOf": [
+               {
+                "type": "string"
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "why": {
+              "anyOf": [
+               {
+                "type": "string",
+                "enum": [
+                 "requested",
+                 "only_eligible",
+                 "least_assigned",
+                 "most_free_disk",
+                 "first_id"
+                ]
+               },
+               {
+                "type": "null"
+               }
+              ]
+             },
+             "machines": {
+              "type": "array",
+              "items": {
+               "$ref": "#/components/schemas/MachineVerdict"
+              }
+             }
+            }
+           }
+          }
+         }
+        },
+        "example": {
+         "repo": "Qwen/Qwen3-8B-GGUF",
+         "commit": "0123456789abcdef0123456789abcdef01234567",
+         "author": "Qwen",
+         "runner": "llama",
+         "recipe": null,
+         "kind": "chat",
+         "unsupported": null,
+         "gated": false,
+         "access": true,
+         "license": {
+          "id": "apache-2.0",
+          "warning": null,
+          "url": "https://huggingface.co/Qwen/Qwen3-8B-GGUF"
+         },
+         "suggested_name": "qwen3-8b-q4-k-m",
+         "context": 8192,
+         "context_max": 40960,
+         "gguf_repos": [],
+         "options": [
+          {
+           "file": "Qwen3-8B-Q4_K_M.gguf",
+           "quant": "Q4_K_M",
+           "download_bytes": 5027783488,
+           "vram_mb": 6447,
+           "selected": true,
+           "suggested_machine": "3f9c2b7a1d4e4f8a9b0c1d2e3f405162",
+           "why": "only_eligible",
+           "machines": [
+            {
+             "id": "3f9c2b7a1d4e4f8a9b0c1d2e3f405162",
+             "name": "PC-A",
+             "eligible": true,
+             "reason": null,
+             "need_mb": 6947,
+             "have_mb": 16376,
+             "cpu": false
+            }
+           ]
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Sai hoặc thiếu key của router",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "Địa chỉ gọi không thuộc máy chủ, LAN hay Tailscale (reason not_local_network)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "bad_source, repo_not_found, unsafe_file, bad_request",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "502": {
+      "description": "hf_unreachable, hf_rate_limited: lỗi phía Hugging Face hoặc mạng",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "hub_unreachable",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/admin/models/adopt": {
+   "post": {
+    "tags": [
+     "Chung"
+    ],
+    "operationId": "adoptModel",
+    "summary": "Để hub quản lý một model có công thức đã dựng tay",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "name": {
+          "type": "string"
+         }
+        },
+        "additionalProperties": false,
+        "required": [
+         "name"
+        ]
+       },
+       "example": {
+        "name": "muq-eval"
+       }
+      }
+     }
+    },
+    "responses": {
+     "202": {
+      "description": "Đã nhận; hỏi lại GET /v1/admin/models để xem tiến độ",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/InstalledModel"
+        },
+        "example": {
+         "name": "qwen3-8b-q4-k-m",
+         "rev": 1798300000000,
+         "repo": "Qwen/Qwen3-8B-GGUF",
+         "commit": "0123456789abcdef0123456789abcdef01234567",
+         "kind": "chat",
+         "runner": "llama",
+         "license": "apache-2.0",
+         "context": 8192,
+         "vram_mb": 6447,
+         "install_id": "db355835744b4828acc26d4fa7ac908f",
+         "machine": {
+          "id": "3f9c2b7a1d4e4f8a9b0c1d2e3f405162",
+          "name": "PC-A",
+          "online": true
+         },
+         "state": "downloading",
+         "bytes_done": 2100000000,
+         "bytes_total": 5027783488,
+         "error": null,
+         "move": null
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Sai hoặc thiếu key của router",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "Địa chỉ gọi không thuộc máy chủ, LAN hay Tailscale (reason not_local_network)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "no_such_model",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "old_worker (details.machines: tên máy cần cập nhật), jobs_waiting",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "bad_request, name_taken",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "hub_unreachable",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/admin/models/{name}": {
+   "patch": {
+    "tags": [
+     "Chung"
+    ],
+    "operationId": "changeModel",
+    "summary": "Chuyển model sang máy khác, huỷ việc chuyển, hoặc thử cài lại",
+    "parameters": [
+     {
+      "name": "name",
+      "in": "path",
+      "required": true,
+      "description": "Tên model",
+      "schema": {
+       "type": "string",
+       "pattern": "^[a-z0-9][a-z0-9-]{0,47}$"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "rev": {
+          "type": "integer"
+         },
+         "machine": {
+          "type": "string",
+          "description": "Máy mới; máy đang giữ thì huỷ việc chuyển"
+         },
+         "retry": {
+          "type": "boolean",
+          "const": true
+         }
+        },
+        "additionalProperties": false,
+        "required": [
+         "rev"
+        ],
+        "oneOf": [
+         {
+          "required": [
+           "machine"
+          ]
+         },
+         {
+          "required": [
+           "retry"
+          ]
+         }
+        ]
+       },
+       "example": {
+        "rev": 1798300000000,
+        "machine": "3f9c2b7a1d4e4f8a9b0c1d2e3f405162"
+       }
+      }
+     }
+    },
+    "responses": {
+     "202": {
+      "description": "Đã nhận; hỏi lại GET /v1/admin/models để xem tiến độ",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/InstalledModel"
+        },
+        "example": {
+         "name": "qwen3-8b-q4-k-m",
+         "rev": 1798300000000,
+         "repo": "Qwen/Qwen3-8B-GGUF",
+         "commit": "0123456789abcdef0123456789abcdef01234567",
+         "kind": "chat",
+         "runner": "llama",
+         "license": "apache-2.0",
+         "context": 8192,
+         "vram_mb": 6447,
+         "install_id": "db355835744b4828acc26d4fa7ac908f",
+         "machine": {
+          "id": "3f9c2b7a1d4e4f8a9b0c1d2e3f405162",
+          "name": "PC-A",
+          "online": true
+         },
+         "state": "downloading",
+         "bytes_done": 2100000000,
+         "bytes_total": 5027783488,
+         "error": null,
+         "move": null
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Sai hoặc thiếu key của router",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "Địa chỉ gọi không thuộc máy chủ, LAN hay Tailscale (reason not_local_network)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "no_such_model",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "changed: model đã đổi từ lúc bạn xem, bản mới nhất ở details.model; not_eligible; not_failed",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "bad_request",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "hub_unreachable",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   },
+   "delete": {
+    "tags": [
+     "Chung"
+    ],
+    "operationId": "removeModel",
+    "summary": "Gỡ model và xoá file của nó",
+    "parameters": [
+     {
+      "name": "name",
+      "in": "path",
+      "required": true,
+      "description": "Tên model",
+      "schema": {
+       "type": "string",
+       "pattern": "^[a-z0-9][a-z0-9-]{0,47}$"
+      }
+     },
+     {
+      "name": "rev",
+      "in": "query",
+      "required": true,
+      "description": "rev đang thấy",
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "202": {
+      "description": "Đã nhận; hỏi lại GET /v1/admin/models để xem tiến độ",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/InstalledModel"
+        },
+        "example": {
+         "name": "qwen3-8b-q4-k-m",
+         "rev": 1798300000000,
+         "repo": "Qwen/Qwen3-8B-GGUF",
+         "commit": "0123456789abcdef0123456789abcdef01234567",
+         "kind": "chat",
+         "runner": "llama",
+         "license": "apache-2.0",
+         "context": 8192,
+         "vram_mb": 6447,
+         "install_id": "db355835744b4828acc26d4fa7ac908f",
+         "machine": {
+          "id": "3f9c2b7a1d4e4f8a9b0c1d2e3f405162",
+          "name": "PC-A",
+          "online": true
+         },
+         "state": "downloading",
+         "bytes_done": 2100000000,
+         "bytes_total": 5027783488,
+         "error": null,
+         "move": null
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Sai hoặc thiếu key của router",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "Địa chỉ gọi không thuộc máy chủ, LAN hay Tailscale (reason not_local_network)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "no_such_model",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "changed: model đã đổi từ lúc bạn xem, bản mới nhất ở details.model",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "bad_request",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "hub_unreachable",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/admin/hf-token": {
+   "put": {
+    "tags": [
+     "Chung"
+    ],
+    "operationId": "saveHfToken",
+    "summary": "Lưu token Hugging Face cho mọi máy; không API nào trả nó ra",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "token": {
+          "type": "string"
+         }
+        },
+        "additionalProperties": false,
+        "required": [
+         "token"
+        ]
+       },
+       "example": {
+        "token": "hf_..."
+       }
+      }
+     }
+    },
+    "responses": {
+     "204": {
+      "description": "Đã lưu"
+     },
+     "401": {
+      "description": "Sai hoặc thiếu key của router",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "Địa chỉ gọi không thuộc máy chủ, LAN hay Tailscale (reason not_local_network)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "bad_request",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "hub_unreachable",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   },
+   "delete": {
+    "tags": [
+     "Chung"
+    ],
+    "operationId": "deleteHfToken",
+    "summary": "Xoá token Hugging Face",
+    "responses": {
+     "204": {
+      "description": "Đã xoá"
+     },
+     "401": {
+      "description": "Sai hoặc thiếu key của router",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "Địa chỉ gọi không thuộc máy chủ, LAN hay Tailscale (reason not_local_network)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "hub_unreachable",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/v1/chat/completions": {
    "post": {
     "tags": [
@@ -726,6 +1893,16 @@
       "description": "Chỉ muse-spark: nối tiếp một cuộc trò chuyện trong 10 phút",
       "schema": {
        "type": "string"
+      }
+     },
+     {
+      "name": "X-AI-Client",
+      "in": "header",
+      "required": false,
+      "description": "Với model trong LAN: tên của chương trình gọi, để chia lượt. Không có hoặc không hợp lệ thì chia theo địa chỉ máy gọi",
+      "schema": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9._-]{1,64}$"
       }
      }
     ],
@@ -804,6 +1981,14 @@
     },
     "responses": {
      "200": {
+      "headers": {
+       "X-AI-Machine": {
+        "description": "Mã máy đã chạy; chỉ có với model trong LAN",
+        "schema": {
+         "type": "string"
+        }
+       }
+      },
       "description": "Câu trả lời, hoặc các sự kiện SSE khi stream là true",
       "content": {
        "application/json": {
@@ -859,7 +2044,27 @@
       }
      },
      "413": {
-      "description": "Quá lớn",
+      "description": "Quá lớn; với model trong LAN là 32 MB",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Model trong LAN: wrong_endpoint, remote_media_not_allowed hoặc bad_request",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "Model trong LAN: caller_full hoặc line_full, thử lại sau Retry-After giây",
       "content": {
        "application/json": {
         "schema": {
@@ -879,7 +2084,7 @@
       }
      },
      "503": {
-      "description": "Dịch vụ hoặc máy chạy model không sẵn sàng",
+      "description": "Dịch vụ hoặc máy chạy model không sẵn sàng; model trong LAN: busy, stopping, model_offline, hub_unreachable",
       "content": {
        "application/json": {
         "schema": {
@@ -898,7 +2103,8 @@
        }
       }
      }
-    }
+    },
+    "description": "Model cài trong LAN: ảnh phải là data:image/...;base64, mỗi model một yêu cầu một lúc, chờ tối đa 60 giây rồi trả 503 busy. Stream kết thúc bằng data: [DONE]."
    }
   },
   "/v1/responses": {
@@ -2679,7 +3885,7 @@
      "Chat"
     ],
     "operationId": "createEmbedding",
-    "summary": "Vector của văn bản; hiện chưa có model nào",
+    "summary": "Vector của văn bản, từ một model embedding cài trong LAN",
     "requestBody": {
      "required": true,
      "content": {
@@ -2715,6 +3921,14 @@
     },
     "responses": {
      "200": {
+      "headers": {
+       "X-AI-Machine": {
+        "description": "Mã máy đã chạy; chỉ có với model trong LAN",
+        "schema": {
+         "type": "string"
+        }
+       }
+      },
       "description": "Vector",
       "content": {
        "application/json": {
@@ -2755,7 +3969,27 @@
       }
      },
      "413": {
-      "description": "Quá lớn",
+      "description": "Quá lớn; với model trong LAN là 32 MB",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Model trong LAN: wrong_endpoint, remote_media_not_allowed hoặc bad_request",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "Model trong LAN: caller_full hoặc line_full, thử lại sau Retry-After giây",
       "content": {
        "application/json": {
         "schema": {
@@ -2775,7 +4009,7 @@
       }
      },
      "503": {
-      "description": "Dịch vụ hoặc máy chạy model không sẵn sàng",
+      "description": "Dịch vụ hoặc máy chạy model không sẵn sàng; model trong LAN: busy, stopping, model_offline, hub_unreachable",
       "content": {
        "application/json": {
         "schema": {
@@ -2794,7 +4028,19 @@
        }
       }
      }
-    }
+    },
+    "parameters": [
+     {
+      "name": "X-AI-Client",
+      "in": "header",
+      "required": false,
+      "description": "Với model trong LAN: tên của chương trình gọi, để chia lượt. Không có hoặc không hợp lệ thì chia theo địa chỉ máy gọi",
+      "schema": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9._-]{1,64}$"
+      }
+     }
+    ]
    }
   },
   "/v1/files": {
@@ -4115,6 +5361,239 @@
      "duplicate_id": {
       "type": "boolean",
       "description": "Hai máy đang chạy với cùng một id"
+     }
+    }
+   },
+   "ModelPlace": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "online": {
+      "type": "boolean"
+     }
+    }
+   },
+   "InstalledModel": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "rev": {
+      "type": "integer",
+      "description": "Phiên bản đang thấy: gửi lại khi sửa hoặc gỡ"
+     },
+     "repo": {
+      "type": "string"
+     },
+     "commit": {
+      "type": "string"
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "chat",
+       "embedding",
+       "local"
+      ]
+     },
+     "runner": {
+      "type": "string",
+      "enum": [
+       "llama",
+       "recipe"
+      ]
+     },
+     "license": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "context": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "vram_mb": {
+      "type": "integer"
+     },
+     "install_id": {
+      "type": "string"
+     },
+     "machine": {
+      "$ref": "#/components/schemas/ModelPlace"
+     },
+     "state": {
+      "type": "string",
+      "enum": [
+       "pending",
+       "downloading",
+       "preparing",
+       "testing",
+       "ready",
+       "failed",
+       "removing"
+      ]
+     },
+     "bytes_done": {
+      "type": "integer"
+     },
+     "bytes_total": {
+      "type": "integer"
+     },
+     "error": {
+      "anyOf": [
+       {
+        "type": "object",
+        "properties": {
+         "code": {
+          "type": "string",
+          "enum": [
+           "disk_full",
+           "network",
+           "hash_mismatch",
+           "gated",
+           "gone",
+           "unsafe_file",
+           "tool",
+           "env",
+           "load_failed",
+           "out_of_memory",
+           "test_failed"
+          ]
+         },
+         "message": {
+          "type": "string"
+         }
+        }
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "move": {
+      "anyOf": [
+       {
+        "type": "object",
+        "properties": {
+         "machine": {
+          "$ref": "#/components/schemas/ModelPlace"
+         },
+         "state": {
+          "type": "string",
+          "enum": [
+           "pending",
+           "downloading",
+           "preparing",
+           "testing",
+           "ready",
+           "failed",
+           "removing"
+          ]
+         },
+         "bytes_done": {
+          "type": "integer"
+         },
+         "bytes_total": {
+          "type": "integer"
+         },
+         "error": {
+          "anyOf": [
+           {
+            "type": "object",
+            "properties": {
+             "code": {
+              "type": "string",
+              "enum": [
+               "disk_full",
+               "network",
+               "hash_mismatch",
+               "gated",
+               "gone",
+               "unsafe_file",
+               "tool",
+               "env",
+               "load_failed",
+               "out_of_memory",
+               "test_failed"
+              ]
+             },
+             "message": {
+              "type": "string"
+             }
+            }
+           },
+           {
+            "type": "null"
+           }
+          ]
+         }
+        }
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    }
+   },
+   "MachineVerdict": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "eligible": {
+      "type": "boolean"
+     },
+     "reason": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "offline",
+         "pair_again",
+         "old_worker",
+         "duplicate_machine",
+         "installs_off",
+         "gpu_type",
+         "vram",
+         "disk"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "need_mb": {
+      "type": "integer"
+     },
+     "have_mb": {
+      "type": "integer"
+     },
+     "cpu": {
+      "type": "boolean",
+      "description": "Chạy bằng CPU, chậm hơn nhiều"
      }
     }
    }

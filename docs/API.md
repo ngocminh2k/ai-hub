@@ -117,6 +117,7 @@ Không cần key: `/v1/hub`, `/health`, `/v1/systemone`, link ảnh và video `/
 | Biết đây là hub nào | `GET /v1/hub` | | 3.3 |
 | Xem các máy, đổi tên máy | `GET /v1/machines`, `PATCH /v1/admin/machines/{id}` | | 3.4 |
 | Mời máy mới vào hub | `POST`, `GET`, `DELETE /v1/admin/invite` | | 3.5 |
+| Cài, chuyển, gỡ model trong LAN | `/v1/admin/models` | | 3.6 |
 
 Chưa biết chọn model nào thì bắt đầu bằng: chat `cx/gpt-6-luna`, ảnh `muse-image`, video `muse-video`, chép lời `cx/transcribe`.
 
@@ -141,6 +142,7 @@ curl -H "Authorization: Bearer $KEY" http://ai-hub.local:8131/v1/models
 - `endpoint`: đường gọi của model đó.
 - `status`: `ready` gọi được ngay; `busy` đang bận, job sẽ xếp hàng; `loadable` đã cài, lần gọi đầu chậm vì phải nạp; `offline` không dùng được. Với model `cx/`, `oc/`, `mmf/`, `ready` chỉ có nghĩa là có trong danh sách.
 - `machines`: với model chạy trong LAN, máy nào đang phục vụ, VRAM còn trống, `device` là `cuda` hay `cpu` (trống khi model chưa nạp hoặc không báo), và `vram_mb` là số MB model cần khi nạp (`null` khi model không khai). `machine_id` là mã của máy (mục 3.4), để phân biệt hai máy trùng tên; máy chạy bản cũ không có.
+- Model cài trong LAN có `kind` là `chat`, `embedding` hoặc `local` và chỉ có mặt sau khi đã chạy được một lần. Máy của nó tắt thì model vẫn có trong danh sách với `offline`; gỡ rồi thì mất hẳn.
 - `reason`: chỉ có khi `offline`, ở model và ở từng máy trong `machines`. Là một mã ngắn, gặp mã lạ thì coi như không rõ lý do:
 
 | `reason` | Nghĩa là |
@@ -189,13 +191,15 @@ cùng một hub thì máy có `epoch` lớn hơn là máy đúng. Máy trả l�
 ```json
 {"machines":[{"id":"3f9c2b7a1d4e4f8a9b0c1d2e3f405162","name":"PC-A","os":"windows","online":true,"age":3.1,
   "version":"1.0.0","gpu":{"name":"NVIDIA GeForce RTX 4080","type":"cuda","total_mb":16376,"free_mb":4100},
-  "ram_mb":32600,"disk_free_mb":210000,"accept_installs":true,"via":"lan","duplicate_id":false}]}
+  "ram_mb":32600,"disk_free_mb":210000,"accept_installs":true,"via":"lan","duplicate_id":false}],
+ "addrs":["192.168.1.20","100.64.0.7","may-chu.example.ts.net"]}
 ```
 
 - `id` không đổi khi đổi tên. `online` là `false` khi máy im quá 30 giây. `gpu` là `null` khi máy không có GPU dùng
   được; trên Mac chip Apple, `total_mb` là phần bộ nhớ chung mà GPU dùng được.
 - `via`: máy đang nối tới hub qua `lan` hay `tailscale`.
 - `duplicate_id`: hai máy đang chạy với cùng một mã (thường do chép thư mục `.nats-lan` sang máy khác).
+- `addrs`: các địa chỉ của chính máy chủ hub, để máy khác gọi tới: địa chỉ LAN, rồi địa chỉ và tên Tailscale nếu có. Danh sách rỗng khi máy chủ không có mạng.
 - Máy chạy bản cũ không có trong danh sách này, nhưng model của nó vẫn được phục vụ.
 
 Đổi tên máy hoặc bật tắt việc nhận lệnh cài; máy đó tự lưu rồi mới trả lời, nên nó phải đang online:
@@ -228,6 +232,58 @@ Không tự thấy hub thì gõ một địa chỉ trong `addrs`. Đang có mã 
 - Lỗi có `reason`: 404 `no_invite` (chưa mời lần nào), 409 `pair_port_in_use` (cổng 8132 đang bị giữ, thường là cửa sổ
   `invite.ps1`), 409 `not_host`, 503 `lan_disabled` (hub chỉ nghe trên chính máy chủ) hoặc `no_lan_address`.
 
+### 3.6 Cài model từ Hugging Face
+
+Dán link, hub chọn máy, máy đó tự tải, tự kiểm và chạy thử. Gọi được từ mọi máy có key.
+
+**Xem trước**, không tải trọng số, trả lời trong 15 giây:
+
+```bash
+curl -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{"source":"https://huggingface.co/Qwen/Qwen3-8B-GGUF"}' http://ai-hub.local:8131/v1/admin/models/inspect
+```
+
+- `options` là các bản nén, mỗi bản có `download_bytes`, `vram_mb`, `suggested_machine` và bảng `machines`. Máy không đủ có `reason` (`offline`, `pair_again`, `old_worker`, `duplicate_machine`, `installs_off`, `gpu_type`, `vram`, `disk`) kèm `need_mb` và `have_mb`. `cpu: true` là chạy bằng CPU, chậm hơn nhiều.
+- `unsupported` khác `null` là không cài được; `use_gguf` thì chọn một repo trong `gguf_repos`. `access: false` là phải xin quyền trên trang model rồi nhập token.
+- `license.warning`: `missing`, `non_commercial` hoặc `custom`. Chỉ cài model từ nguồn bạn tin.
+
+**Cài**: gửi lại `repo` và `commit` vừa xem. `file`, `name`, `machine`, `context` không bắt buộc:
+
+```bash
+curl -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{"repo":"Qwen/Qwen3-8B-GGUF","commit":"<40 ký tự>"}' http://ai-hub.local:8131/v1/admin/models
+```
+
+Trả 202 cùng đối tượng model. `GET /v1/admin/models` cho biết tiến độ:
+
+```json
+{"hf_token":false,"models":[{"name":"qwen3-8b-q4-k-m","rev":1798300000000,"repo":"Qwen/Qwen3-8B-GGUF","commit":"...",
+  "kind":"chat","runner":"llama","license":"apache-2.0","context":8192,"vram_mb":6447,"install_id":"...",
+  "machine":{"id":"3f9c2b7a1d4e4f8a9b0c1d2e3f405162","name":"PC-A","online":true},
+  "state":"downloading","bytes_done":2100000000,"bytes_total":5027783488,"error":null,"move":null}],"recipes":[]}
+```
+
+- `state` đi qua `pending`, `downloading`, `preparing`, `testing`, `ready`; hỏng thì `failed` kèm `error.code` và `error.message`. Lỗi mạng tự thử lại. Máy tắt giữa chừng thì khi bật lại làm tiếp.
+- `move` khác `null` là model đang chuyển sang máy khác; máy cũ vẫn phục vụ tới khi máy mới chạy thử xong.
+
+**Sửa và gỡ** phải nêu `rev` đang thấy. Model đã bị đổi từ lúc đó thì nhận 409 `changed`, bản mới nhất nằm ở `details.model`, và không có gì xảy ra:
+
+| Việc | Gọi |
+|---|---|
+| Chuyển máy (chọn lại máy đang giữ là huỷ chuyển) | `PATCH /v1/admin/models/{name}` với `{"rev":...,"machine":"<id>"}` |
+| Thử cài lại | `PATCH /v1/admin/models/{name}` với `{"rev":...,"retry":true}` |
+| Gỡ, xoá file | `DELETE /v1/admin/models/{name}?rev=...` |
+| Để hub quản lý model đã dựng tay (cần có công thức cùng tên) | `POST /v1/admin/models/adopt` với `{"name":"..."}` |
+| Lưu, xoá token Hugging Face cho mọi máy | `PUT /v1/admin/hf-token` với `{"token":"hf_..."}`, `DELETE /v1/admin/hf-token` |
+
+| Mã | `reason` |
+|---|---|
+| 404 | `no_such_model` |
+| 409 | `changed`, `no_machine` (bảng máy ở `details.machines`), `not_eligible` (`details.machine`), `not_failed`, `old_worker`, `jobs_waiting` |
+| 422 | `bad_source`, `repo_not_found`, `unsupported`, `unsafe_file`, `bad_name`, `name_taken`, `bad_request` |
+| 502 | `hf_unreachable`, `hf_rate_limited` |
+| 503 | `hub_unreachable` |
+
 ## 4. Chat
 
 Model `kind: chat`. Ba dạng gọi, chọn dạng mà phần mềm của bạn đã có sẵn:
@@ -248,6 +304,7 @@ Model `kind: chat`. Ba dạng gọi, chọn dạng mà phần mềm của bạn 
 | `mmf/` | Nguồn khác trong 9router | Chưa thử với tài liệu này |
 | `free` | Miễn phí | Tự chuyển model khi một model lỗi; trường `model` trong phản hồi cho biết model nào đã trả lời |
 | `muse-` | Meta AI | Xem mục 4.5 |
+| Tên không có tiền tố, như `qwen3-8b-q4-k-m` | Model cài trên một máy trong LAN | Xem mục 4.6 |
 
 ### 4.1 Câu hỏi đơn giản
 
@@ -324,6 +381,30 @@ Model `muse-spark` (Meta AI) dùng được ở cả ba đường gọi trên: h
 - `usage` luôn bằng 0; `max_tokens` và `temperature` không có tác dụng.
 - Muốn nối tiếp một cuộc trò chuyện nhanh hơn: gửi `X-Session-Id` riêng cho từng cuộc (nhớ 10 phút). Vẫn phải gửi đủ lịch sử tin nhắn.
 - Thời gian: 2 đến 50 giây. Tài khoản Muse đang tạo video thì không chat được; hết chỗ thì trả 502 `All accounts are busy, wait timed out`.
+
+### 4.6 Chat với model trong LAN
+
+Model cài trên một máy của hub gọi như OpenAI: chỉ cần địa chỉ, key và tên model. Nội dung không ra khỏi mạng LAN. Chat dùng `POST /v1/chat/completions`, embedding dùng `POST /v1/embeddings`; gọi sai đường thì nhận 422 `wrong_endpoint`, đường đúng nằm ở `details.endpoint`. `/v1/responses` và `/v1/messages` không dùng được với các model này.
+
+```bash
+curl -N http://ai-hub.local:8131/v1/chat/completions \
+  -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" -H "X-AI-Client: tro-ly" \
+  -d '{"model":"qwen3-8b-q4-k-m","stream":true,"messages":[{"role":"user","content":"Xin chào"}]}'
+```
+
+- `"stream": true` kết thúc bằng `data: [DONE]`. Kết nối đóng mà chưa thấy dòng đó nghĩa là câu trả lời bị cắt.
+- Câu trả lời có header `X-AI-Machine` (mã máy đã chạy, mục 3.4).
+- Ảnh phải nằm ngay trong yêu cầu, dạng `data:image/...;base64,` với file PNG, JPEG, GIF hoặc WebP. Hub không tải ảnh từ địa chỉ mạng: 422 `remote_media_not_allowed`. Thân yêu cầu tối đa 32 MB.
+- Mỗi model trả lời một yêu cầu một lúc. Yêu cầu sau xếp hàng chung với các job và được chia lượt theo `X-AI-Client` (mục 8). Quá 60 giây chưa tới lượt, hoặc card chưa đủ chỗ, thì nhận 503 `busy` kèm `Retry-After`. Thời gian nạp model không tính vào 60 giây đó.
+- Ngắt kết nối là model ngừng viết. Bỏ đi lúc model đang nạp thì nó vẫn nạp xong, để lần gọi sau dùng được ngay.
+
+| Mã | `reason` | Nghĩa là |
+|---|---|---|
+| 413 | `too_large` | Thân yêu cầu quá 32 MB |
+| 422 | `wrong_endpoint`, `remote_media_not_allowed`, `bad_request` | Sửa yêu cầu |
+| 429 | `caller_full`, `line_full` | Quá nhiều yêu cầu đang chờ model này |
+| 502 | `load_failed`, `model_failed`, `machine_lost` | Model không nạp được, dừng giữa chừng, hoặc máy ngừng trả lời |
+| 503 | `busy`, `stopping`, `model_offline`, `hub_unreachable` | Chưa tới lượt, máy đang dừng, máy đang tắt, hoặc hub mất kết nối |
 
 ## 5. Tạo ảnh
 
@@ -461,7 +542,7 @@ curl http://ai-hub.local:8131/v1/audio/transcriptions \
 - Trả về toàn bộ lời trong `text`, không có mốc thời gian. `response_format` chỉ nhận `json` hoặc `text`; `verbose_json`, `srt`, `vtt` bị trả 400.
 - File 6 giây mất khoảng 1 giây.
 
-`POST /v1/audio/speech` (đọc chữ thành tiếng) và `POST /v1/embeddings` có trong router nhưng **chưa có model nào**, gọi sẽ nhận 400. Khi có, model sẽ xuất hiện trong `GET /v1/models` với `kind` là `tts` hoặc `embedding`.
+`POST /v1/audio/speech` (đọc chữ thành tiếng) có trong router nhưng **chưa có model nào**, gọi sẽ nhận 400. `POST /v1/embeddings` dùng được khi đã cài một model embedding trong LAN (mục 4.6). Có model thì nó nằm trong `GET /v1/models` với `kind` là `tts` hoặc `embedding`.
 
 ## 8. Phân tích nhạc
 
@@ -724,7 +805,7 @@ print(r.json()["answers"]["co_chu"]["noul"])
 **Thời gian**
 
 - D3 tự tắt sau 10 phút không dùng để nhả VRAM. Yêu cầu kế tiếp tự bật lại và chờ từ 30 giây tới 2 phút. Sau đó mỗi yêu cầu mất khoảng 1 giây với chữ, 1,5 tới 5 giây với ảnh hoặc video.
-- Tối đa 3 yêu cầu cùng lúc cho cả mạng. Yêu cầu thứ tư nhận 429 ngay: chờ số giây trong `Retry-After` rồi gửi lại.
+- Mỗi chương trình có tối đa 10 yêu cầu chờ, mọi chương trình cộng lại tối đa 100; quá thì nhận 429 ngay: chờ số giây trong `Retry-After` rồi gửi lại. Khi một máy có D3 còn chạy bản cũ thì cả mạng chỉ gửi được 3 yêu cầu cùng lúc.
 - Yêu cầu đứng chung hàng với các job của D3 và được chia lượt theo `X-AI-Client` (mục 8). Quá 900 giây chưa tới lượt thì nhận 504 và yêu cầu không chạy nữa.
 - D3 chưa bật thì phải chờ job đang chạy của model khác trên máy đó xong, vì D3 cần cả card.
 - Ngắt kết nối không huỷ được yêu cầu, chỗ đó vẫn bị giữ tới khi D3 làm xong. Đặt thời gian chờ ít nhất 300 giây.
@@ -746,7 +827,7 @@ Hầu hết lỗi có dạng:
 {"error":{"message":"bad or missing router key: see GET /docs","type":"router_error","code":401}}
 ```
 
-`type` là `router_error` nghĩa là hub tự trả lời. Giá trị khác là lỗi của dịch vụ phía sau, được chuyển nguyên văn. Riêng `/v1/systemone` và `/health` trả `{"error":"<chuỗi>"}`. Lỗi của `/v1/machines`, `/v1/admin/...` và lỗi 403 có thêm `reason` (mã ngắn) và `details`.
+`type` là `router_error` nghĩa là hub tự trả lời. Giá trị khác là lỗi của dịch vụ phía sau, được chuyển nguyên văn. Riêng `/v1/systemone` và `/health` trả `{"error":"<chuỗi>"}`. Lỗi của `/v1/machines`, `/v1/admin/...`, của model trong LAN (mục 4.6) và lỗi 403 có thêm `reason` (mã ngắn) và `details`.
 
 | Mã | Thường là do | Việc nên làm |
 |---|---|---|
@@ -778,7 +859,9 @@ Lỗi giữa chừng khi stream vẫn là HTTP 200: kết nối đóng mà chưa
 | Việc đang chờ cho mỗi model, của một chương trình | 10 |
 | Việc đang chờ cho mỗi model, của mọi chương trình | 100 (10 khi model còn một máy bản cũ) |
 | Lần gửi file cùng lúc | 4 |
-| Yêu cầu D3 cùng lúc | 3 |
+| Yêu cầu D3 cùng lúc, khi D3 còn một máy bản cũ | 3 |
+| Thân yêu cầu tới model chat, embedding trong LAN | 32 MB |
+| Chờ tới lượt của model chat, embedding trong LAN | 60 giây |
 | Thời gian chờ một câu trả lời | 900 giây |
 | Giữ file gửi lên và kết quả job | 24 giờ |
 | Giữ ảnh và video đã tạo | 3 ngày |

@@ -133,7 +133,7 @@ def is_near(ip):
 def _own_addresses():
     global _names
     if not _names or time.monotonic() - _names[0] > NAMES_TTL:
-        _names = (time.monotonic(), {a.lower() for a in core.addresses()})
+        _names = (time.monotonic(), [a.lower() for a in core.addresses()])
     return _names[1]
 
 
@@ -362,7 +362,8 @@ async def _machine_rows(nc):
 
 
 async def _list_machines(nc):
-    return 200, {"machines": await _machine_rows(nc)}
+    rows, addrs = await asyncio.gather(_machine_rows(nc), asyncio.to_thread(_own_addresses))
+    return 200, {"machines": rows, "addrs": addrs}
 
 
 async def _change_machine(nc, mid, changes):
@@ -504,10 +505,12 @@ async def _cancel_job(nc, jid):
 
 
 def _keep_desk(over):
-    """What a job may wait is counted here, also after a restart of the router and before the first request."""
+    """What a job may wait is counted here, and orders for models are followed up (models_admin), also after a restart
+    of the router and before the first request."""
     while not over.wait(2):
         try:
             d3_gateway.LINK.run(d3_gateway.LINK.desk)
+            d3_gateway.LINK.run(_installed)
         except Exception:  # no hub yet: every request says so
             pass
 

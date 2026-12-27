@@ -8,7 +8,8 @@ SCENARIO, URL, SHELL, KEY = sys.argv[1:]
 EVIL = "<img src=x onerror=alert(1)>"
 expect.set_options(timeout=5000)
 sent, problems = [], []  # (method, path) of every request of every tab; console errors
-# What the page copies, as on plain http, where there is no navigator.clipboard. The clipboard of this PC stays as it is.
+# What the page copies, as on plain http, where there is no navigator.clipboard. The clipboard of this PC
+# stays as it is.
 COPIED = """Object.defineProperty(navigator, "clipboard", { value: undefined });
 document.addEventListener("copy", (e) => { window.copied = document.activeElement.value; e.preventDefault(); });"""
 
@@ -398,7 +399,8 @@ def keyboard():
     """Everything with the keyboard, what is focused can be seen, and nothing is too small to touch or to read."""
     focus = """() => { const n = document.activeElement, s = getComputedStyle(n), p = n.closest(".paste");
       return [n.getAttribute("aria-label") || n.innerText.trim() || n.id,
-        (s.outlineStyle !== "none" && parseFloat(s.outlineWidth) >= 2) || (p && getComputedStyle(p).boxShadow !== "none")]; }"""
+        (s.outlineStyle !== "none" && parseFloat(s.outlineWidth) >= 2)
+          || (p && getComputedStyle(p).boxShadow !== "none")]; }"""
 
     def walk(page, until, key="Tab"):
         """Tab until the control named `until` -> every name on the way."""
@@ -440,23 +442,37 @@ def keyboard():
     small = """() => [...document.querySelectorAll("button, a, select, textarea, input, summary")]
       .filter((n) => n.checkVisibility() && !n.closest("small, p"))
       .map((n) => [n.closest(".tick, .paste") || n, n]).map(([box, n]) => [box.getBoundingClientRect(), n])
-      .filter(([r]) => r.height < 43.5 || r.width < 24).map(([r, n]) => `${n.outerHTML.slice(0, 80)} ${r.width}x${r.height}`)"""
+      .filter(([r]) => r.height < 43.5 || r.width < 24)
+      .map(([r, n]) => `${n.outerHTML.slice(0, 80)} ${r.width}x${r.height}`)"""
     # contrast of every text with the nearest background colour that is not see-through (WCAG 2, 1.4.3)
     faint = """() => {
-      const canvas = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d", { willReadFrequently: true });
-      const rgb = (c) => { canvas.clearRect(0, 0, 1, 1); canvas.fillStyle = c; canvas.fillRect(0, 0, 1, 1); return [...canvas.getImageData(0, 0, 1, 1).data]; };
-      const light = (c) => rgb(c).slice(0, 3).map((v) => v / 255).map((v) => (v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4))
+      const canvas = Object.assign(document.createElement("canvas"), { width: 1, height: 1 })
+        .getContext("2d", { willReadFrequently: true });
+      const rgb = (c) => {
+        canvas.clearRect(0, 0, 1, 1);
+        canvas.fillStyle = c;
+        canvas.fillRect(0, 0, 1, 1);
+        return [...canvas.getImageData(0, 0, 1, 1).data];
+      };
+      const light = (c) => rgb(c).slice(0, 3).map((v) => v / 255)
+        .map((v) => (v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4))
         .reduce((sum, v, i) => sum + v * [.2126, .7152, .0722][i], 0);
-      const behind = (n) => { for (; n; n = n.parentElement) { const c = getComputedStyle(n).backgroundColor; if (rgb(c)[3] === 255) return c; } };
+      const behind = (n) => {
+        while (rgb(getComputedStyle(n).backgroundColor)[3] < 255) n = n.parentElement;
+        return getComputedStyle(n).backgroundColor;
+      };
       const out = [];
       for (const n of document.querySelectorAll("body *")) {
         const texts = [...n.childNodes].filter((t) => t.nodeType === 3 && t.data.trim());
         const hint = n.placeholder && getComputedStyle(n, "::placeholder").color;
-        if (!n.checkVisibility() || (!texts.length && !hint) || n.closest(".hush, :disabled, .off .case, svg")) continue;
-        const s = getComputedStyle(n), big = parseFloat(s.fontSize) >= 24 || (parseFloat(s.fontSize) >= 18.66 && s.fontWeight >= 700);
+        if (!n.checkVisibility() || (!texts.length && !hint)) continue;
+        if (n.closest(".hush, :disabled, .off .case, svg")) continue;
+        const s = getComputedStyle(n), px = parseFloat(s.fontSize);
+        const big = px >= 24 || (px >= 18.66 && s.fontWeight >= 700);
         const [a, b] = [light(hint || s.color), light(behind(n))].sort((x, y) => y - x);
         const ratio = (a + .05) / (b + .05);
-        if (ratio < (big ? 3 : 4.5)) out.push(`${(texts[0]?.data || n.placeholder).trim().slice(0, 40)}: ${ratio.toFixed(2)}`);
+        if (ratio < (big ? 3 : 4.5))
+          out.push(`${(texts[0]?.data || n.placeholder).trim().slice(0, 40)}: ${ratio.toFixed(2)}`);
       }
       return out; }"""
     def none(page, find, what):
