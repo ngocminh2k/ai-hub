@@ -259,7 +259,7 @@ export function mountServices(ctx) {
     const picked = (p) => (wanted ? wanted.has(p.id) : p.selected);
     return el("section", null, el("h2", null, "Tài khoản được dùng"),
       list.length ? [
-        el("p", { class: "soft" }, `Mỗi tài khoản là một profile trong ego lite. Hub chỉ dùng tài khoản được chọn. Kiểm tra sẽ mở một cửa sổ trình duyệt ${here ? "trên máy này" : `trên máy chủ ${host()}`}, có khi tới một phút, và không tạo gì.`),
+        el("p", { class: "soft" }, `Hub chỉ dùng tài khoản được chọn. Kiểm tra sẽ mở một cửa sổ trình duyệt ${here ? "trên máy này" : `trên máy chủ ${host()}`}, có khi tới một phút, và không tạo gì.`),
         el("ul", { class: "list accounts" }, list.map((p) => {
           const [word, colour, next] = accountText(p, where());
           const at = timeOf(p.checked_at);
@@ -307,6 +307,7 @@ export function mountServices(ctx) {
         !fixed && el("input", { type: "checkbox", role: "switch", class: "switch", checked: on, disabled: sending, "aria-label": `Bật ${title}`, dataset: { f: "switch" },
           onchange: (e) => { e.target.checked = on; if (on) turnOff(); else turnOn(); } })), // it moves when the hub says so
       el("p", { class: "soft" }, "Tạo ảnh và video bằng tài khoản Google của chính bạn. Google có thể hạn chế một tài khoản khi thấy nó được dùng tự động."),
+      on && el("p", { class: "soft" }, "Hub mở Flow bằng ego lite, một trình duyệt cài trên máy chủ. Mỗi profile trong ego lite là một ngăn riêng, giữ đăng nhập của một tài khoản Google."),
       state === "off" && el("p", { class: "soft" }, "Khi tắt, flow-image và flow-video được chuyển tới bản Flow bạn tự cài, nếu có."),
       state === "failed" && el("div", { class: "say b" }, icon("warn"), el("div", { class: "grow" }, el("p", null, "Các phần khác của hub vẫn chạy bình thường."),
         Object.hasOwn(FAILED, service.error?.code) && service.error.message && el("p", { class: "soft" }, el("small", null, `Hub ghi lại: ${service.error.message}`))),
@@ -319,7 +320,7 @@ export function mountServices(ctx) {
     const service = flow();
     $("services-lead").textContent = !services ? (lost ? "Không đọc được danh sách dịch vụ. Trang tự thử lại." : "Đang đọc danh sách dịch vụ…")
       : lost ? "Không đọc được trạng thái mới. Đang hiện lần đọc trước, trang tự thử lại."
-      : service && !["off", "unsupported"].includes(service.state) ? "Bật thêm ảnh và video cho hub." : "Chưa bật dịch vụ nào.";
+      : service && !["off", "unsupported"].includes(service.state) ? "Dịch vụ giúp hub tạo ảnh và video." : "Chưa bật dịch vụ nào.";
     paint(box, [service, wanted && [...wanted], checking, sending, host()], () => service && card(service));
   }
 

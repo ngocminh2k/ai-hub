@@ -30,6 +30,7 @@ test("the empty part of a rail is the memory that is free", () => {
   const half = l.rail({ gpu: { total_mb: 100, free_mb: 40 }, models: [m(50)] });
   close(half.blocks[0].share, 0.5);
   close(half.other, 0.1);
+  assert.equal(half.rest, "Phần mềm khác");
   const less = l.rail({ gpu: { total_mb: 100, free_mb: 80 }, models: [m(30), m(10)] }); // uses less than it declares
   close(less.blocks.reduce((n, b) => n + b.share, 0), 0.2);
   assert.equal(less.other, 0);
@@ -39,6 +40,7 @@ test("a number nobody gave is not drawn", () => {
   const model = { name: "m", state: "ready", device: "cuda" };
   const unknown = l.rail({ gpu: { total_mb: 100, free_mb: 40 }, models: [model] });
   assert.deepEqual([unknown.blocks.length, unknown.beside.length], [0, 1]);
+  assert.equal(unknown.rest, "Phần mềm khác và model chưa rõ cỡ"); // its memory is in there
   close(unknown.other, 0.6);
   assert.equal(l.rail({ gpu: { total_mb: 100 }, models: [{ ...model, vram_mb: 20 }] }).other, 0);
   assert.equal(l.rail({ gpu: null, models: [{ ...model, vram_mb: 20 }] }).blocks.length, 0);

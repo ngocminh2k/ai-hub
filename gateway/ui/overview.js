@@ -1,5 +1,5 @@
 // "Tổng quan" and the two dialogs that belong to it: inviting a machine and changing one.
-import { $, about, button, clock, copyButton, drawRail, el, gb, icon, loginLink, LOOPBACK, NARROW, paint, rail, reasonOf, since, svg, tone, via } from "./lib.js";
+import { $, about, button, clock, copyButton, drawRail, el, gb, icon, loginLink, LOOPBACK, paint, rail, reasonOf, since, svg, tone, under, via } from "./lib.js";
 import { qr } from "./qr.js";
 
 const MACHINE_ERRORS = {
@@ -30,7 +30,7 @@ export function mountOverview(ctx) {
   // ---- machines ----
 
   function machine(m, stale) {
-    const { blocks, other, beside } = rail(m);
+    const { blocks, other, beside, rest } = rail(m);
     const off = stale || !m.online;
     const total = m.gpu?.total_mb;
     const what = [
@@ -41,18 +41,18 @@ export function mountOverview(ctx) {
     ].filter(Boolean).join(", ");
     const free = stale ? (state.healthAt ? `lúc ${clock(state.healthAt)}` : "") : !m.online ? `Mất liên lạc${Number.isFinite(m.age) ? ` ${since(m.age)}` : ""}`
       : typeof m.gpu?.free_mb === "number" ? `còn ${gb(m.gpu.free_mb)} trống` : m.gpu ? "chưa đo được bộ nhớ trống" : m.old ? "" : "không có card đồ hoạ dùng được";
-    const inMemory = [...beside.map((x) => x.name), ...blocks.filter((b) => b.share < NARROW).map((b) => `${b.name} ${gb(b.vram_mb)}`)];
     const names = (test) => m.models.filter(test).map((x) => x.name).join(", ");
-    const notes = off
-      ? [["Chưa dùng được", names((x) => !blocks.some((b) => b.name === x.name))]]
-      : [["Đã nạp", inMemory.join(", ")], ["Nạp khi gọi", names((x) => x.state === "loadable")], ["Đang tắt", names((x) => x.state === "offline")],
-        ["Phần khác", other > 0.005 && other < NARROW ? gb(other * total) : ""]];
+    const below = el("div", { class: "under" });
+    const tight = (cut, rested) => below.replaceChildren(...under(off
+      ? [["Chưa dùng được", names((x) => !blocks.some((b) => b.name === x.name && !cut.includes(b)))]]
+      : [["Đã nạp", [...beside.map((x) => x.name), ...cut.map((b) => `${b.name} ${gb(b.vram_mb)}`)].join(", ")], ["Nạp khi gọi", names((x) => x.state === "loadable")], ["Đang tắt", names((x) => x.state === "offline")],
+        [rest, rested && gb(other * total)]]));
+    tight([], false);
     return el("article", { class: `m ${off ? "off" : ""}`, "aria-label": m.label },
       el("header", null, el("h2", null, m.label), what && el("small", { class: "soft" }, what),
         free && el("small", { class: `free ${off && !stale ? "bad" : "soft"}` }, free),
         m.id && !m.old && el("button", { type: "button", class: "edit", dataset: { f: `edit ${m.id}` }, "aria-label": `Sửa máy ${m.label}`, title: "Sửa máy", onclick: () => edit(m) }, icon("edit"))),
-      drawRail(m, { off }),
-      notes.some(([, list]) => list) && el("div", { class: "under" }, notes.filter(([, list]) => list).map(([word, list]) => el("span", null, `${word}: ${list}`))));
+      drawRail(m, { off, tight }), below);
   }
 
   function machines() {
@@ -63,7 +63,8 @@ export function mountOverview(ctx) {
     if (!list.length && !state.healthAt && !state.problem)
       return paint(box, "wait", () => [16, 24].map((t) => el("div", { class: "rail", "aria-hidden": "true", vars: { "--t": t } }, el("div", { class: "case run" }))));
     paint(box, [list.map((m) => ({ ...m, age: m.online || stale ? 0 : since(m.age) })), stale && clock(state.healthAt || new Date()), state.hub?.host_id],
-      () => list.map((m) => machine(m, stale)));
+      () => [list.some((m) => m.gpu?.total_mb) && el("p", { class: "soft" }, el("small", null, "Mỗi thanh là bộ nhớ GPU của một máy, khối màu là model đã nạp.")),
+        list.map((m) => machine(m, stale))]);
   }
 
   // ---- the state in one sentence ----
@@ -256,11 +257,11 @@ export function mountOverview(ctx) {
     const left = el("p", { class: "soft" });
     const tick = () => {
       const s = Math.max(0, Math.round((Date.parse(invite.expires_at) - Date.now() - ahead) / 1000));
-      left.textContent = `Đang chờ máy mới. Mã còn dùng được ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}.`;
+      left.textContent = `Đang chờ máy mới. Mã còn dùng được ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}, kể cả khi bạn đóng hộp này.`;
     };
     tick();
     fill("Mời thêm máy",
-      el("p", null, `Mở AI Hub trên máy mới, chọn “Tham gia hub ${state.name}” rồi gõ mã này.`),
+      el("p", null, "Mở AI Hub trên máy mới, chọn “Tham gia hub ", el("span", { class: "whole" }, `${state.name}”`), " rồi gõ mã này."),
       el("p", { class: "code", id: "invite-code" }, invite.code.replace(/^(\d{4})(\d{4})$/, "$1 $2")), left,
       el("details", null, el("summary", null, "Máy mới không thấy hub, hoặc chưa có ứng dụng"),
         invite.addrs?.length > 0 && el("p", null, "Gõ địa chỉ này trong ứng dụng: ", el("b", null, invite.addrs.join(" hoặc ")), "."),
@@ -290,7 +291,7 @@ export function mountOverview(ctx) {
         await ctx.poll();
         if (!news().length) await ctx.poll(); // the first one may have begun before the machine came
         const fresh = news();
-        if (fresh.length) joined.textContent = `${fresh.join(", ")} đã vào hub.`;
+        if (fresh.length) joined.replaceChildren(el("span", { class: "whole" }, fresh.join(", ")), " đã vào hub.");
         return;
       }
       const [title, why] = INVITE_ENDS[now.status] || ["Mã không còn dùng được", ""];

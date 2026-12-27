@@ -59,7 +59,8 @@ footer a { display: inline-flex; align-items: center; min-height: 44px; }
 
 /* machines as shelves, as long as their memory */
 .shelf { display: grid; gap: 26px; margin-top: 34px; }
-.shelf:empty { display: none; }
+.shelf:empty, .under:empty { display: none; }
+.shelf > p { margin-bottom: -14px; }
 .m header { position: relative; padding-right: 38px; display: flex; flex-wrap: wrap; gap: 2px 12px; align-items: baseline; margin-bottom: 8px; }
 .m header h2 { font-size: 18px; line-height: 1.5; margin: 0; }
 .m .free { margin-left: auto; font-weight: 500; }
@@ -68,11 +69,11 @@ footer a { display: inline-flex; align-items: center; min-height: 44px; }
 .m .edit .icon { width: 18px; height: 18px; }
 .rail { position: relative; height: 74px; }
 .case { position: absolute; inset: 0 auto 0 0; width: max(96px, calc(var(--t) / var(--s) * 100%)); background: var(--slot); border-radius: 14px; overflow: hidden; display: flex; gap: 3px; padding: 5px; margin: 0; list-style: none; }
-.bl { container-type: size; flex: 0 1 auto; width: calc(var(--share) * 100%); border-radius: 10px; color: #fff; overflow: hidden; }
+.bl { flex: 0 1 auto; width: calc(var(--share) * 100%); border-radius: 10px; color: #fff; overflow: hidden; }
 .bl > span { height: 100%; padding: 0 13px; display: flex; flex-direction: column; justify-content: center; line-height: 1.25; font-weight: 600; font-size: 15px; }
 .bl > span > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bl small { font-weight: 500; font-size: 13px; }
-@container (max-width: 58px) { .bl > span { opacity: 0; } }
+.cut > span { opacity: 0; } /* named under the rail */
 .chat { background-color: var(--chat); }
 .music { background-color: var(--music); }
 .picture { background-color: var(--picture); }
@@ -82,6 +83,8 @@ footer a { display: inline-flex; align-items: center; min-height: 44px; }
 .dim .bl:not(.new) { opacity: .28; }
 .dim .bl:not(.new) > * { visibility: hidden; } /* half a name behind the new one */
 .new { position: absolute; top: 5px; bottom: 5px; left: calc(var(--x) / var(--s) * 100% + 5px); width: clamp(72px, calc(var(--n) / var(--s) * 100% - 8px), calc(100% - 5px)); background: var(--pick); color: #1b1600; box-shadow: 0 5px 16px #0003; }
+.new small { display: flex; flex-wrap: wrap; gap: 0 .3em; height: 1.25em; }
+.new small > * { flex: none; }
 .over { background: #c62820 repeating-linear-gradient(-45deg, #d52c21 0 9px, #b8231a 9px 18px); color: #fff; }
 .off .case { opacity: .45; filter: grayscale(1); }
 .under { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 2px 18px; color: var(--soft); font-size: 14px; }
@@ -112,7 +115,8 @@ footer a { display: inline-flex; align-items: center; min-height: 44px; }
 .addr { display: flex; gap: 6px; align-items: center; padding: 6px 6px 6px 16px; background: var(--side); border-radius: 14px; }
 .addr > div { flex: 1; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 10px; }
 .addr small { color: var(--soft); margin-right: 6px; }
-.scan { display: flex; gap: 14px; align-items: flex-start; }
+.scan { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start; }
+.scan > div { flex: 1 1 120px; }
 .qr { flex: none; background: #fff; border-radius: 12px; width: 172px; height: 172px; fill: #111; shape-rendering: crispEdges; }
 .fold { border-top: 1px solid var(--line); }
 .fold:last-child { border-bottom: 1px solid var(--line); }
@@ -126,6 +130,7 @@ footer a { display: inline-flex; align-items: center; min-height: 44px; }
 
 /* installing */
 .after { margin-top: 26px; }
+.hint { margin-top: 8px; }
 #look-state, #look-problem { margin-top: 12px; }
 #look-state:empty, #look-problem:empty, #place p[role="alert"]:empty, #model-note:empty { display: none; }
 #place p[role="alert"] { margin-top: 18px; }
@@ -191,6 +196,7 @@ dialog .tick { margin-top: 10px; }
 dialog details { margin-top: 20px; }
 dialog summary { min-height: 44px; display: flex; align-items: center; color: var(--soft); text-decoration: underline; text-underline-offset: 3px; }
 dialog pre { white-space: pre-wrap; background: var(--side); border-radius: 12px; padding: 12px 14px; margin: 0 0 10px; font-size: 13px; max-height: 130px; overflow: auto; }
+.whole { display: inline-block; } /* a name moves to the next line in one piece */
 .facts { display: grid; grid-template-columns: auto 1fr; gap: 4px 18px; margin: 18px 0 0; font-size: 14px; }
 .facts dt { color: var(--soft); }
 .facts dd { margin: 0; }

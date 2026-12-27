@@ -160,6 +160,13 @@ def test_machines_and_the_queue(env, fleet, monkeypatch):  # noqa: F811
     drive("machines", env, machines=fleet.machines, changes=fleet.changes, state=fleet.state)
 
 
+def test_a_name_that_does_not_fit_its_block(env, fleet):  # noqa: F811
+    fleet.machines[1]["gpu"]["free_mb"] = 7 * GB
+    env.nc.rows += [{**FakeNC.row(name, "ready", "PC"), "machine_id": B, "vram_mb": mb, "device": "cuda"}
+                    for name, mb in (("gemma-3-4b", 4096), ("nomic-embed", 600))]
+    drive("narrow_blocks", env)
+
+
 def test_inviting_a_machine(env, fleet, monkeypatch, isolated_hub, tmp_path):  # noqa: F811
     """Lấy mã từ điện thoại. The pairing server is the real one, on 127.0.0.1 and a free port."""
     cert, key = pairing._make_cert()

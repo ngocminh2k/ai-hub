@@ -144,7 +144,8 @@ export function shelf(machines, models) {
 }
 
 /** What the memory rail of a machine shows, as shares of its memory. What is not known is not drawn: such models are
- *  in `beside`. `other` is memory in use by something else, so that the empty part is what is really free. */
+ *  in `beside`. `other` is the rest of the memory in use, so that the empty part is what is really free; `rest` names
+ *  it: a loaded model that does not say how much it takes is in there too. */
 export function rail({ gpu, models }) {
   const loaded = models.filter((m) => m.state === "ready" || m.state === "busy" || m.loaded);
   const total = gpu?.total_mb;
@@ -157,22 +158,41 @@ export function rail({ gpu, models }) {
     blocks: blocks.map((m) => ({ ...m, share: (m.vram_mb * scale) / total })),
     other: total && used !== null ? Math.max(0, used - sum) / total : 0,
     beside: loaded.filter((m) => !fits(m)),
+    rest: loaded.some((m) => !fits(m) && m.device !== "cpu") ? "Phần mềm khác và model chưa rõ cỡ" : "Phần mềm khác",
   };
 }
 
-export const NARROW = 0.12; // a block with less of the memory than this has no room for its name: it is written under the rail
+/** The text of a block that would be cut is not shown -> true. The name of a new model (.new) may be cut. */
+function cut(block) {
+  const tight = [...block.firstChild.children].some((t) => t.scrollWidth > t.clientWidth && !(block.matches(".new") && t.tagName !== "SMALL"));
+  block.classList.toggle("cut", tight);
+  return tight;
+}
+
+/** [[word, text]] as the line under a rail. */
+export const under = (notes) => notes.filter(([, text]) => text).map(([word, text]) => el("span", null, `${word}: ${text}`));
 
 /** The rail of a machine, or null when its memory is not known. The box around it says in --s how much memory is as
- *  long as the page is wide. more: what else to lay on the rail. */
-export function drawRail(m, { off = false, dim = false } = {}, more = null) {
-  const { blocks, other } = rail(m);
+ *  long as the page is wide. more: what else to lay on the rail. tight(models, other, more): told at every width which
+ *  of them have no room for their text, for the line under the rail. */
+export function drawRail(m, { off = false, dim = false, tight } = {}, more = null) {
+  const { blocks, other, rest } = rail(m);
   const total = m.gpu?.total_mb;
-  return total ? el("div", { class: `rail ${dim ? "dim" : ""}`, vars: { "--t": total } }, el("ul", { class: "case", "aria-label": `Bộ nhớ ${gb(total)}` },
+  if (!total) return null;
+  const node = el("div", { class: `rail ${dim ? "dim" : ""}`, vars: { "--t": total } }, el("ul", { class: "case", "aria-label": `Bộ nhớ ${gb(total)}` },
     blocks.map((b) => el("li", {
       class: `bl ${tone(b.kind)} ${b.state === "busy" && !off ? "run" : ""}`, vars: { "--share": b.share }, title: `${b.name}, ${gb(b.vram_mb)}`,
     }, el("span", null, el("span", null, b.name), el("small", null, gb(b.vram_mb))))),
-    other > 0.005 && el("li", { class: "bl other", vars: { "--share": other }, title: `Phần khác đang dùng, ${gb(other * total)}` },
-      el("span", null, el("span", null, "Khác"), el("small", null, gb(other * total))))), more) : null;
+    other > 0.005 && el("li", { class: "bl other", vars: { "--share": other }, title: `${rest}, ${gb(other * total)}` },
+      el("span", null, el("span", null, rest), el("small", null, gb(other * total))))), more);
+  const measure = () => {
+    if (!node.clientWidth) return; // not on screen
+    const texts = [...node.querySelectorAll(".case > .bl")].map(cut);
+    tight?.(blocks.filter((_, i) => texts[i]), Boolean(texts[blocks.length]), Boolean(more && cut(more)));
+  };
+  new ResizeObserver(measure).observe(node);
+  document.fonts.ready.then(measure);
+  return node;
 }
 
 /** Error answer of the hub -> its reason, details and what to tell the reader. words: {reason: text or (details) => text} */

@@ -1,5 +1,5 @@
 // "Cài model": from a pasted link to a model on a machine, and moving and removing it (GET /v1/admin/models and its kin).
-import { $, about, button, drawRail, el, gb, icon, paint, rail, reasonOf, size } from "./lib.js";
+import { $, about, button, drawRail, el, gb, icon, paint, rail, reasonOf, size, under } from "./lib.js";
 
 const FEW = 6; // up to this many versions are buttons, more are a list
 const REFUSED = {
@@ -26,6 +26,7 @@ const LICENSES = {
   non_commercial: "Chỉ được dùng phi thương mại, hoặc một phần trọng số chỉ được dùng phi thương mại.",
   custom: "Giấy phép riêng: đọc điều kiện trên trang của model trước khi dùng.",
 };
+const memory = (row) => (row.cpu ? " RAM" : " bộ nhớ"); // of the card, or what a Mac shares with it
 const LACKS = {
   offline: () => "Đang tắt hoặc mất liên lạc.",
   pair_again: () => "Cần ghép lại máy này với hub.",
@@ -33,7 +34,7 @@ const LACKS = {
   duplicate_machine: () => "Trùng mã với một máy khác.",
   installs_off: () => "Máy này đang tắt nhận cài model.",
   gpu_type: () => "Không có loại card đồ hoạ model này cần.",
-  vram: (r) => `Thiếu ${gb(r.need_mb - r.have_mb)}${r.cpu ? " RAM" : ""}: cần ${gb(r.need_mb)}, có ${gb(r.have_mb)}.`,
+  vram: (r) => `Thiếu ${gb(r.need_mb - r.have_mb)}${memory(r)}: cần ${gb(r.need_mb)}, có ${gb(r.have_mb)}.`,
   disk: (r) => `Ổ đĩa còn thiếu ${gb(r.need_mb - r.have_mb)}: cần ${gb(r.need_mb)}, còn trống ${gb(r.have_mb)}.`,
 };
 const lacks = (row) => LACKS[row.reason]?.(row) || "Máy này không đủ điều kiện.";
@@ -196,8 +197,10 @@ export function mountInstall(ctx) {
     if (focus) $("source").focus();
   }
 
+  const titleOf = () => seen.repo.split("/")[1].replace(/[-_.]?gguf$/i, "");
+
   function chooser() {
-    const title = seen.repo.split("/")[1].replace(/[-_.]?gguf$/i, "");
+    const title = titleOf();
     const { license } = seen;
     const option = version();
     const lead = [seen.author && `Của ${seen.author}`, license.id ? `giấy phép ${license.id}` : "không ghi giấy phép",
@@ -220,7 +223,7 @@ export function mountInstall(ctx) {
       el("h1", { tabIndex: -1 }, `Đặt ${title} vào máy nào?`),
       el("p", { class: "lead" }, `${lead}. Chưa tải gì cả. `, page),
       !seen.access && access(),
-      seen.options.length > 1 && versions(),
+      seen.options.length > 1 && [versions(), el("p", { class: "soft hint" }, el("small", null, "Bản lớn hơn trả lời tốt hơn một chút, nhưng tải lâu và cần nhiều bộ nhớ hơn."))],
       rows.length ? el("div", { class: "shelf places", role: "radiogroup", "aria-label": "Máy", vars: { "--s": scale(rows, option.vram_mb) } }, rows.map((r) => place(r, option)))
         : el("p", { class: "soft after" }, "Hub chưa có máy nào để chạy model. Bấm “Mời máy” để thêm một máy."),
       best && el("p", { class: "soft after" }, el("small", null, `Hub chọn ${best.m.label} vì máy này ${WHY[option.why] || "đủ điều kiện"}.`)),
@@ -259,17 +262,22 @@ export function mountInstall(ctx) {
     const total = m.gpu?.total_mb;
     const free = m.gpu?.free_mb;
     const fit = fitOf(row, option.vram_mb, free);
-    const { blocks, other } = rail(m);
+    const { blocks, other, rest } = rail(m);
     const used = fit.ok && fit.beside ? (blocks.reduce((n, b) => n + b.share, 0) + other) * (total || 0) : 0;
     const block = el("div", { class: `bl new ${row.reason === "vram" ? "over" : ""}`, vars: { "--x": used, "--n": option.vram_mb } },
-      el("span", null, el("span", null, option.quant || seen.suggested_name), el("small", null, `cần ${gb(option.vram_mb)}`)));
+      el("span", null, el("span", null, titleOf()), el("small", null, // what has no room is left out, the last first
+        el("span", null, `cần ${gb(option.vram_mb)}`), el("span", null, memory(row).trim()), option.quant && el("span", null, `(${option.quant})`))));
+    const below = el("div", { class: "under" });
+    const tight = (cut, rested, needed) => below.replaceChildren(...under([
+      [titleOf(), needed && `cần ${gb(option.vram_mb)}${memory(row)}`],
+      ...(fit.ok && fit.beside ? [["Đã nạp", cut.map((b) => `${b.name} ${gb(b.vram_mb)}`).join(", ")], [rest, rested && gb(other * total)]] : [])]));
     const colour = !fit.ok ? "bad" : fit.beside && !row.cpu ? "ok" : "warn";
     return el("div", { class: "m place" }, el("label", null,
       el("input", { type: "radio", name: "machine", class: "hush", value: row.id, checked: row.id === to && row.eligible, disabled: !row.eligible || sending, dataset: { f: `to ${row.id}` },
         onchange: () => { to = row.id; trouble = ""; ctx.render(); } }),
       el("b", null, m.label), m.gpu?.name && el("small", { class: "soft" }, m.gpu.name.replace(/^NVIDIA (GeForce )?/, "")),
       el("small", { class: `free ${colour}` }, fit.text)),
-    row.eligible || row.reason === "vram" ? drawRail(m, { dim: fit.ok && !fit.beside }, block) : null);
+    row.eligible || row.reason === "vram" ? [drawRail(m, { dim: fit.ok && !fit.beside, tight }, block), below] : null);
   }
 
   function versions() {
@@ -285,7 +293,7 @@ export function mountInstall(ctx) {
     const twice = (o) => seen.options.filter((x) => word(x) === word(o)).length > 1;
     const name = (o) => (twice(o) ? o.file : word(o));
     if (seen.options.length <= FEW) return el("div", { class: "seg after", role: "group", "aria-label": "Bản nén" }, seen.options.map((o) =>
-      button([name(o), " ", el("small", null, size(o.download_bytes))], () => pick(o.file), { "aria-pressed": String(o.file === quant), disabled: sending, dataset: { f: `quant ${o.file}` } })));
+      button([name(o), " ", el("small", null, `tải ${size(o.download_bytes)}`)], () => pick(o.file), { "aria-pressed": String(o.file === quant), disabled: sending, dataset: { f: `quant ${o.file}` } })));
     return el("div", { class: "after" }, el("label", { class: "label", htmlFor: "quant" }, "Bản nén"),
       el("select", { class: "field", id: "quant", disabled: sending, dataset: { f: "quant" }, onchange: (e) => pick(e.target.value) }, seen.options.map((o) =>
         el("option", { value: o.file, selected: o.file === quant }, `${name(o)}, tải ${size(o.download_bytes)}, cần ${gb(o.vram_mb)}${o.suggested_machine ? "" : " (không máy nào vừa)"}`))));

@@ -318,7 +318,7 @@ def machines():
     expect(mac).to_contain_text("Mất liên lạc 3 phút")
     expect(head).to_contain_text("gemma chưa dùng được")
     expect(first).to_contain_text("còn 4,0 GB trống")
-    expect(first.locator(".bl")).to_have_text(["qwen6,0 GB", "Khác6,0 GB"])  # 16 - 4 free - 6 of the model
+    expect(first.locator(".bl")).to_have_text(["qwen6,0 GB", "Phần mềm khác6,0 GB"])  # 16 - 4 free - 6 of the model
     share = first.locator(".bl").first.evaluate("(n) => n.offsetWidth / n.parentElement.clientWidth")
     assert abs(share - 6 / 16) < .03, share
     expect(second).to_contain_text("qua Tailscale")
@@ -379,6 +379,35 @@ def machines():
     expect(page.locator("#use")).to_be_hidden()
 
 
+CUT = """(root) => [...document.querySelectorAll(`${root} .case .bl`)].filter((b) => {
+  const [name] = b.firstChild.children, seen = !b.classList.contains("cut");
+  const below = b.closest(".rail").nextElementSibling.textContent.includes(name.textContent);
+  return seen ? below || name.scrollWidth > name.clientWidth : !below; }).map((b) => b.textContent)"""
+
+
+def narrow_blocks():
+    """A block without room for its name is named below the bar, also when only the width of the page changes."""
+    page = open_page(f"#key={KEY}", viewport={"width": 1440, "height": 900})
+    small = page.locator("#machines article").nth(1)
+    block, below = small.locator(".bl").first, small.locator(".under")
+    expect(page.locator("#machines")).to_contain_text("Mỗi thanh là bộ nhớ GPU của một máy")
+    expect(block).to_have_text("gemma-3-4b4,0 GB")
+    expect(below).not_to_contain_text("gemma")
+    for width in (1000, 390, 1440, 728, 1000):
+        page.set_viewport_size({"width": width, "height": 900})
+        page.wait_for_timeout(150)
+        none(page, f"({CUT})('#machines')", f"names at {width}")
+        if width == 1000:
+            expect(below).to_contain_text("Đã nạp: gemma-3-4b 4,0 GB")
+            expect(block).to_have_class(re.compile("cut"))
+    page.set_viewport_size({"width": 1440, "height": 900})
+    expect(below).not_to_contain_text("gemma")
+    go(page, "model")  # laid out while it was not on screen
+    page.set_viewport_size({"width": 1000, "height": 900})
+    go(page, "tong-quan")
+    expect(below).to_contain_text("gemma-3-4b 4,0 GB")
+
+
 def invite():
     """Lấy mã từ điện thoại; with the real pairing server of the hub on 127.0.0.1."""
     page = open_page(f"#key={KEY}", viewport={"width": 390, "height": 800})
@@ -391,7 +420,11 @@ def invite():
     assert code == page.locator("#invite-code").text_content().replace(" ", "")
     expect(dialog).to_contain_text(re.compile(r"Mã còn dùng được (10:00|9:\d\d)"))
     tick(page, 3000)
-    expect(dialog).to_contain_text(re.compile(r"9:5\d"))
+    expect(dialog).to_contain_text(re.compile(r"9:5\d, kể cả khi bạn đóng hộp này\."))
+    expect(dialog.locator(".whole")).to_have_text(re.compile("”$"))
+    page.evaluate("document.querySelector('dialog .whole').textContent = 'MAY-CHINH-PHONG-KHACH”'")
+    assert page.evaluate("document.querySelector('dialog .whole').getClientRects().length") == 1
+    assert page.evaluate("document.querySelector('dialog .whole').offsetHeight") < 30, "the name broke at a hyphen"
     assert narrow(page)
     expect(page.locator("#use")).to_contain_text("http://192.168.1.30:")
     expect(page.locator("#use")).to_contain_text("http://100.64.0.1:")
@@ -555,7 +588,7 @@ def install_a_link():
     expect(place).to_contain_text("Chỉ cài model từ nguồn bạn tin.")
     expect(place.get_by_role("link", name="Trang của model")).to_have_attribute("href", re.compile("org/tiny-GGUF"))
     versions = place.get_by_role("group", name="Bản nén").get_by_role("button")
-    expect(versions).to_have_text(["Q4_K_M 0,3 MB", "Q8_0 0,4 MB"])
+    expect(versions).to_have_text(["Q4_K_M tải 0,3 MB", "Q8_0 tải 0,4 MB"])
     machines = place.get_by_role("radio")
     expect(machines).to_have_count(2)
     expect(place).to_contain_text("chạy bằng CPU nên chậm hơn nhiều")
@@ -878,14 +911,18 @@ def choosing():
     page.keyboard.press("Enter")
     expect(place.locator("h1")).to_be_focused()
     expect(place).to_contain_text("Vừa, nhưng phải thay phiên với model đang có")
-    expect(place).to_contain_text("Thiếu 1,0 GB: cần 13,0 GB, có 12,0 GB.")
+    expect(place).to_contain_text("Thiếu 1,0 GB bộ nhớ: cần 13,0 GB, có 12,0 GB.")
     expect(place).to_contain_text("Ổ đĩa còn thiếu 17,0 GB: cần 20,0 GB, còn trống 3,0 GB.")
     expect(place).to_contain_text("Hub chọn PC (0001) vì")
+    expect(place).to_contain_text("Bản lớn hơn trả lời tốt hơn một chút")
+    expect(place.locator(".seg button").first).to_have_text("Q4_K_M tải 9,0 GB")
+    expect(place.locator(".new").first).to_have_text("mcần 13,0 GBbộ nhớ(Q8_0)")
     for theme in ("light", "dark"):
         for width in (1180, 728, 390):
             page.emulate_media(color_scheme=theme, reduced_motion="reduce")
             page.set_viewport_size({"width": width, "height": 900})
             usable(page, f"the machines at {width}, {theme}")
+            none(page, f"({CUT})('#place :not(.dim)')", f"names at {width}")
     page.evaluate("document.querySelector('#place h1').focus()")
     page.keyboard.press("Tab")
     page.keyboard.press("Tab")

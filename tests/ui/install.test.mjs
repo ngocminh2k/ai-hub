@@ -50,7 +50,7 @@ test("how a version fits a machine", () => {
   assert.deepEqual(i.fitOf(row(), 9728, 10000), { ok: true, beside: true, text: "Vừa, chạy cùng lúc với model đang có" });
   assert.deepEqual(i.fitOf(row(), 9728, 9000), { ok: true, beside: false, text: "Vừa, nhưng phải thay phiên với model đang có" });
   assert.equal(i.fitOf(row({ cpu: true }), 9728).text, "Vừa, nhưng chạy bằng CPU nên chậm hơn nhiều");
-  assert.equal(i.fitOf(row({ eligible: false, reason: "vram", have_mb: 8192 }), 9728).text, "Thiếu 1,5 GB: cần 9,5 GB, có 8,0 GB.");
+  assert.equal(i.fitOf(row({ eligible: false, reason: "vram", have_mb: 8192 }), 9728).text, "Thiếu 1,5 GB bộ nhớ: cần 9,5 GB, có 8,0 GB.");
   for (const reason of ["offline", "pair_again", "old_worker", "duplicate_machine", "installs_off", "gpu_type", "vram", "disk"])
     assert.doesNotMatch(i.fitOf(row({ eligible: false, reason }), 1).text, /không đủ điều kiện/, reason);
   assert.equal(i.fitOf(row({ eligible: false, reason: "new_one" }), 1).text, "Máy này không đủ điều kiện.");
