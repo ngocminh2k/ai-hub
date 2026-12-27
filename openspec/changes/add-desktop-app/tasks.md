@@ -10,7 +10,7 @@ Task nào thêm đường dẫn API thì sửa luôn `docs/API.md`, `docs/openap
 
 - [x] 1.1 `tools.json` và `hub/tools.py` theo mục 3 của `design.md`; kiểm chứng: test cho "Chỉ chạy công cụ đúng như đã ghim" xanh với máy tải giả, gồm file nén có `..`. **Đợt 2 cần task này**
 - [x] 1.2 Phép thử: dựng Python rời kèm thư viện, chép sang thư mục có dấu và khoảng trắng, chỉ đọc, chạy router, registry và worker với một `nats-server` tạm, trên Windows và macOS của GitHub Actions; kiểm chứng: `/v1/models` trả lời ở cả hai và thư mục không có file mới. Hỏng thì sửa mục 2 của `design.md`
-- [ ] 1.3 Phép thử: ứng dụng Tauri rỗng mở hai tiến trình con và một tiến trình cháu, rồi bị giết (`taskkill /F`, `kill -9`), kể cả ngay lúc đang mở tiến trình con; kiểm chứng: trong 5 giây không còn tiến trình nào, trên cả hai hệ máy. Hỏng thì sửa mục 5 của `design.md`
+- [x] 1.3 Phép thử: ứng dụng Tauri rỗng mở hai tiến trình con và một tiến trình cháu, rồi bị giết (`taskkill /F`, `kill -9`), kể cả ngay lúc đang mở tiến trình con; kiểm chứng: trong 5 giây không còn tiến trình nào, trên cả hai hệ máy. Hỏng thì sửa mục 5 của `design.md`
 - [x] 1.4 Vẽ mẫu giao diện: chọn vai trò, "Máy này", khay, và bốn mục của trang quản lý với đủ trạng thái trong `design.md` của đợt 2, mục 15; kiểm chứng: người dùng xem và đồng ý trước khi viết giao diện thật
 
 ## 2. Phần Python
@@ -42,7 +42,7 @@ Task nào thêm đường dẫn API thì sửa luôn `docs/API.md`, `docs/openap
 
 - [x] 4.1 Trang quản lý theo mẫu đã duyệt: Tổng quan đọc `/v1/machines`, thẻ "Dùng từ phần mềm khác", thẻ "Mở từ máy khác" (link, QR), nút Mời, tên hub trên tiêu đề, đường nối LAN hay Tailscale của từng máy, "chưa cài" khác "hỏng"; bỏ link cứng tới cổng 18610 khi Muse chưa cài và câu nhắc Docker; kiểm chứng: test cho "Hub trống vẫn dễ hiểu" và "Chỉ cho người dùng cách gọi hub" xanh trong trình duyệt, dùng được bằng bàn phím
 - [ ] 4.2 Viết lại đầu `README.md` cho người lạ: tải, mở, dùng, ảnh chụp, cách qua SmartScreen và Gatekeeper, cách dùng qua Tailscale, và việc hub không dành cho Internet công khai; phần vận hành chuyển xuống dưới; kiểm chứng: một người ngoài dự án tải, mở và thấy hub chạy mà không hỏi (đủ bốn bước thì kiểm ở task 6.3 của đợt 2) **Đã viết lại 2026-12-28; còn thiếu ảnh chụp và một người ngoài thử thật**
-- [ ] 4.3 `release.json`, `setup.bat`, `setup.command`; kiểm chứng: test cho "Người tải cả repo" xanh. **Đã viết, xanh trên Windows (21 test); chờ chạy trên Mac qua GitHub Actions; địa chỉ và mã băm điền khi phát hành**
+- [x] 4.3 `release.json`, `setup.bat`, `setup.command`; kiểm chứng: test cho "Người tải cả repo" xanh. **Đã viết, xanh trên Windows (21 test); xanh trên Mac 2026-12-28; địa chỉ và mã băm điền khi phát hành**
 
 ## 5. Kiểm và phát hành
 
