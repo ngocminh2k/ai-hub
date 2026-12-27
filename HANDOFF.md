@@ -26,8 +26,8 @@ Kế hoạch nằm ở `KE-HOACH.md`, spec và danh sách việc ở `openspec/c
 
 ## Đang dở
 
-- GitHub Actions trên Mac: lần chạy đủ gần nhất (`84b6e1d`) còn nhiều test Python hỏng, phần lớn do hết giờ chờ. `a6c9206` đã sửa một nguyên nhân (hỏi tên máy chậm) nhưng chưa có kết quả vì GitHub hết máy Mac.
-- GitHub Actions trên Windows: ứng dụng không hiện được cửa sổ (`kill_test.py`, `test_window.py`/`test_firewall.py`). Nghi máy đó thiếu WebView2, chờ nhật ký.
+- GitHub Actions trên Mac (`9a3e836`): bộ cài dựng, cài và chạy được; ứng dụng còn 1 test hỏng (409 khi mời hai máy liên tiếp); bộ Python còn 105 hỏng, 41 lỗi, đang tìm nguyên nhân.
+- GitHub Actions trên Windows: test cửa sổ hỏng vì chạy bằng quyền quản trị trên màn hình ẩn, không phải lỗi ứng dụng. `hidden.py` nay bỏ quyền quản trị trước khi chạy; chờ kết quả trên GitHub.
 
 ## Làm tiếp theo thứ tự
 

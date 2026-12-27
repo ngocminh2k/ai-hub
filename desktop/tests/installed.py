@@ -87,6 +87,17 @@ class Trial:
         print("a member was paired", flush=True)
         return app
 
+    def window(self):
+        """Windows: a first start with its window, on this desktop. A page is in it."""
+        from hidden import web_view
+        app = shell.App(None, self.folder / "cửa sổ", port=shell.free_ports(), list_file=False, exe=self.exe)
+        self.apps.append(app)
+        pid, log = app.process.pid, app.folder / "logs" / "app.log"
+        until(lambda: web_view(pid) or log.exists() and "Open: " in log.read_text(encoding="utf-8"), 60, "a web view")
+        assert web_view(pid), log.read_text(encoding="utf-8")
+        assert app.quit(40) == 0
+        print("the window opened", flush=True)
+
     def run(self):
         """A hub and a member; then the app is killed. -> the hub's files as they were"""
         host = self.host()
@@ -169,6 +180,8 @@ def main():
         files = HOME if a.installer else trial.exe.parent
         with contextlib.nullcontext() if a.installer else read_only(files), contextlib.closing(trial):
             shipped = hashes(files)
+            if WINDOWS and a.installer:
+                trial.window()
             before = trial.run()
             if a.installer:
                 install(a.installer, folder)  # over the one that is there

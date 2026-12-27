@@ -39,6 +39,8 @@ const NOT_GIVEN_BACK: &str =
     và bật lại các tác vụ ghi trong old-tasks.json ở thư mục cấu hình.";
 const READY_TO_GO: &str =
     "AI Hub đã dừng và không còn chạy cùng máy tính. Giờ kéo AI Hub từ Applications vào Thùng rác.";
+/// Why not as an administrator: with Windows' Administrator Protection that is another account, in whose folders there is
+/// no hub, and WebView2 may not start.
 const NO_WINDOW: &str = "Không mở được cửa sổ của AI Hub. Phần chạy nền không bị ảnh hưởng.\n\n\
     Hãy chọn Thoát ở khay hệ thống rồi mở lại AI Hub như bình thường, không chọn \"Run as administrator\". \
     Nếu vẫn không được, khởi động lại máy. Chi tiết ở app.log trong thư mục nhật ký.";
