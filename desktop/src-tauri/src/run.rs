@@ -39,6 +39,9 @@ const NOT_GIVEN_BACK: &str =
     và bật lại các tác vụ ghi trong old-tasks.json ở thư mục cấu hình.";
 const READY_TO_GO: &str =
     "AI Hub đã dừng và không còn chạy cùng máy tính. Giờ kéo AI Hub từ Applications vào Thùng rác.";
+const NO_WINDOW: &str = "Không mở được cửa sổ của AI Hub. Phần chạy nền không bị ảnh hưởng.\n\n\
+    Hãy chọn Thoát ở khay hệ thống rồi mở lại AI Hub như bình thường, không chọn \"Run as administrator\". \
+    Nếu vẫn không được, khởi động lại máy. Chi tiết ở app.log trong thư mục nhật ký.";
 const DAY: Duration = Duration::from_secs(24 * 3600);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -651,6 +654,9 @@ impl Runner {
                 if let Some(ui) = &mut self.ui {
                     if let Err(e) = ui.command(command, &self.shown) {
                         self.log.note(&format!("{command:?}: {e}"));
+                        if matches!(command, Command::Open | Command::Section(_) | Command::Machine) {
+                            spawn(|| procs::tell(NO_WINDOW, false));
+                        }
                     }
                 }
             }

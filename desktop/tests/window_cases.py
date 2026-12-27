@@ -97,7 +97,7 @@ def gui(start, bundle, tmp_path, firewall):
     listed = json.loads((bundle / "processes.json").read_text())["processes"]
 
     def go(role="host", *args, release="http://127.0.0.1:1/", notice=False, debug=0, key=KEY, lan=True, trial=60,
-           **options):
+           browser_folder=None, **options):
         """lan: other machines were let in before; None: as the last start left it."""
         shell.write_list(bundle, listed, release, opener=opener, firewall=firewall.shipped, trial_seconds=trial,
                          autostart=str(tmp_path / "autostart"))
@@ -110,11 +110,15 @@ def gui(start, bundle, tmp_path, firewall):
         if lan:
             firewall.open(state / "desktop")
         env = {"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": f"--remote-debugging-port={debug}"} if debug else {}
-        env |= firewall.env
+        env |= firewall.env | ({"WEBVIEW2_BROWSER_EXECUTABLE_FOLDER": browser_folder} if browser_folder else {})
         app = start(role, *args, window=True, env=env, **options)
+        OPENED[debug] = app
         app.browser = lambda: browser.read_text(encoding="utf-8").split() if browser.exists() else []
         return app
     return go
+
+
+OPENED = {}  # {port of the debugger: app}
 
 
 @contextlib.contextmanager
@@ -125,8 +129,13 @@ def page_of(port):
             try:
                 browser = p.chromium.connect_over_cdp(f"http://127.0.0.1:{port}")
                 break
-            except Exception:
+            except Exception as e:
+                error = e
                 time.sleep(0.1)
+        else:
+            app = OPENED[port]
+            log = (app.folder / "logs" / "app.log").read_text(encoding="utf-8", errors="replace")
+            raise AssertionError(f"no page to look at: {error}\nwindows: {list(windows(app.process.pid))}\n{log}")
         page = browser.contexts[0].pages[0]
         page.set_default_timeout(10000)
         try:
@@ -151,6 +160,18 @@ def test_logs_in_even_with_an_old_key_in_the_window(gui):
     assert not any(KEY in (r["CommandLine"] or "") for r in descendants(app.process.pid, ""))
     assert not any(KEY.encode() in f.read_bytes() for f in (app.folder / "logs").glob("*"))
     assert KEY not in json.dumps(app.events)
+
+
+def test_says_so_when_there_can_be_no_window(gui):
+    app = gui(browser_folder=r"C:\no such folder")  # no WebView2 there
+    app.wait_state(**GOOD)
+    dialog = until(lambda: windows(app.process.pid).get("dialog"))
+    text = ctypes.create_unicode_buffer(2000)
+    u32.GetDlgItemTextW(W.HWND(dialog), 0xFFFF, text, 2000)
+    assert "Không mở được cửa sổ" in text.value and "Run as administrator" in text.value, text.value
+    u32.PostMessageW(dialog, CLOSE, 0, 0)
+    until(lambda: not windows(app.process.pid))
+    assert app.quit() == 0
 
 
 def test_closing_the_window_leaves_the_hub_running(gui):

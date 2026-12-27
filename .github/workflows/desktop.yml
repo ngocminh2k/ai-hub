@@ -50,6 +50,11 @@ jobs:
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         working-directory: desktop/src-tauri
         run: cargo build --locked
+      - name: Why no window opens here (only reports)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.system == 'windows' }}
+        continue-on-error: true
+        timeout-minutes: 3
+        run: ${{ matrix.python }} desktop/tests/webview_probe.py
       - run: ${{ matrix.python }} desktop/tests/kill_test.py
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
       # one after another: their ports are the same
