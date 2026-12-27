@@ -1,6 +1,6 @@
 """Google Flow in the router (add-managed-services design, section 4), with a fake ego-browser and a fake winget.
 Never the real ones, never Google."""
-import base64, json, os, socket, subprocess, sys, threading, time
+import base64, json, os, shutil, socket, subprocess, sys, threading, time, tracemalloc
 from pathlib import Path
 
 import pytest
@@ -630,6 +630,168 @@ def test_the_paths_need_the_key(env, on, method, path):
     code, head, raw = call(env.port, method, ADMIN + path, {"enabled": False} if method != "GET" else None)
     assert (code, json.loads(raw)["error"]["reason"], head["cache-control"]) == (401, "bad_key", "no-store")
     assert flow.on()
+
+
+# ---- findings of the security review ----
+
+HALF = {"error": "Timed out | page: \udc4d tail", "code": "timeout", "pressed": True}  # cut in the middle of an emoji
+
+
+def test_a_client_is_told_not_to_ask_again_by_itself(env, on, monkeypatch):
+    for report, status, told in (
+            (HALF, 504, "false"), ({"error": "m", "code": "error", "pressed": True}, 502, "false"),
+            ({"error": "m", "code": "failed", "reply": "Something went wrong"}, 502, "false"),
+            ({"error": "m", "code": "declined", "reply": "It violates"}, 400, "false"),
+            ({"error": "m", "code": "error", "pressed": False}, 502, None)):
+        on.plan(report)
+        code, _, head = ask(env, "POST", IMAGE, {"model": "flow-image", "prompt": "p"})
+        assert (code, head.get("x-should-retry")) == (status, told), report
+    monkeypatch.setattr(flow.Flow, "_make", lambda *a: 1 / 0)
+    code, error, head = ask(env, "POST", IMAGE, {"model": "flow-image", "prompt": "p"})
+    assert (code, error["reason"], head.get("x-should-retry")) == (500, "error", "false")
+    monkeypatch.setattr(flow, "MAX_WAITING", -1)
+    code, error, head = ask(env, "POST", IMAGE, {"model": "flow-image", "prompt": "p"})
+    assert (code, head.get("x-should-retry"), head["retry-after"]) == (429, None, "30")
+
+
+def test_half_an_emoji_does_not_cost_the_next_images(env, on):
+    on.plan(HALF)
+    assert image(env, 504)["error"]["reason"] == "timeout"
+    assert image(env, profile="b")["data"] and image(env)["data"]
+
+
+def test_an_image_is_given_also_when_the_status_cannot_be_saved(env, on, monkeypatch):
+    image(env)  # the list of the accounts is saved by now
+
+    def full(self):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(flow.Flow, "_remember", full)
+    assert image(env)["data"]
+
+
+@pytest.mark.parametrize("fails", ["mkstemp", "replace"])
+def test_a_result_that_cannot_be_saved_may_have_been_charged(env, on, isolated_hub, monkeypatch, fails):
+    module = flow.tempfile if fails == "mkstemp" else flow.os
+    real = getattr(module, fails)
+
+    def full(*a, **k):
+        if "media" in str(k.get("dir", "")) or a and "media" in str(a[0]):
+            raise OSError(28, "No space left on device")
+        return real(*a, **k)
+    monkeypatch.setattr(module, fails, full)
+    error = image(env, 502)["error"]
+    assert error["reason"] == "error" and "may have been generated" in error["message"]
+    assert error["details"] == {"profile": "a"} and not list((isolated_hub / "flow" / "media").glob("*"))
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
+@pytest.mark.parametrize("fresh,reply,code", [
+    (0, "Here you are. 0 images left today.", "declined"), (1, "Here you are. 0 images left today.", "timeout"),
+    (1, "This may violate our policies", "failed")])
+def test_an_image_the_page_script_does_not_know_is_no_refusal(tmp_path, fresh, reply, code):
+    """The page script itself, on a page that is only answers and a clock that only jumps."""
+    page = """let now = 0; Date.now = () => now;
+globalThis.setTimeout = (go, ms) => { now += ms; queueMicrotask(go); };
+const answer = (f) => f.name === "flowScan" ? { chips: 0, ids: [], at: null, image: null, player: null, tiles: 0,
+    tileText: "", thumbnail: false, fresh: FRESH }
+  : String(f).includes("radiogroup") ? { idle: true, reply: REPLY, question: null, vi: false } : [];
+const page = { goto() {}, click() {}, waitForSelector() {}, keyboard: { insertText() {} },
+  evaluate: async (f) => answer(f) };
+const profiles = async () => [{ id: "1" }], createTaskSpace = async () => ({ page: () => page });
+"""
+    script = bridge.build_script(page + bridge.SCRIPT, FRESH=fresh, REPLY=reply, PROFILE="1", TIMEOUT=240, SPACE="s",
+                                 OUT=(tmp_path / "out").as_posix(), TEXT="p", FILES=[], RATIO="1:1", KIND="image")
+    done = subprocess.run([shutil.which("node"), "--input-type=module"], input=script.encode(), capture_output=True,
+                          timeout=60)
+    assert json.loads((tmp_path / "out.json").read_text(encoding="utf-8"))["code"] == code, done.stderr
+
+
+@pytest.mark.parametrize("reply", ["0 images left, generation failed", "This may violate our policies"])
+def test_a_failed_image_is_never_called_not_made(env, on, reply):
+    on.plan({"error": "m", "code": "failed", "reply": reply, "pressed": True, "approved": False})
+    assert image(env, 502)["error"]["reason"] == "failed" and len(on.calls("make")) == 1
+
+
+@pytest.mark.parametrize("form", [False, True])
+def test_a_waiting_job_does_not_keep_its_files_in_memory(env, on, form):
+    size = 20 << 20
+    if form:
+        body = (b'--b\r\nContent-Disposition: form-data; name="model"\r\n\r\nflow-image\r\n'
+                b'--b\r\nContent-Disposition: form-data; name="image"; filename="a"\r\n\r\n'
+                + PNG + b"x" * size + b"\r\n--b--\r\n")
+        path, headers = "/v1/images/edits", {**AUTH, "Content-Type": "multipart/form-data; boundary=b"}
+    else:
+        body = json.dumps({"model": "flow-image", "prompt": "p",
+                           "images": [url("image/png", PNG + b"x" * size)]}).encode()
+        path, headers = IMAGE, AUTH
+    on.hold()
+    got = []
+    thread = threading.Thread(target=lambda: got.append(call(env.port, "POST", path, body, headers, 40)[0]), daemon=True)
+    tracemalloc.start()
+    try:
+        thread.start()
+        until(lambda: flow.service().line.busy)
+        until(lambda: tracemalloc.get_traced_memory()[0] < size // 4, 5)
+        assert tracemalloc.get_traced_memory()[1] > size  # it was measured
+    finally:
+        tracemalloc.stop()
+        on.hold(False)
+    thread.join(30)
+    assert got == [200]
+
+
+def test_a_video_without_a_thread_leaves_the_line(env, on, isolated_hub, monkeypatch):
+    real = threading.Thread.start
+
+    def start(self):
+        if getattr(getattr(self, "_target", None), "__name__", "") == "_film":
+            raise RuntimeError("can't start new thread")
+        real(self)
+    monkeypatch.setattr(threading.Thread, "start", start)
+    assert ask(env, "POST", VIDEO, {"model": "flow-video", "prompt": "p"})[0] == 500
+    assert not flow.service().line.waiting and not left(isolated_hub)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="tasklist and taskkill are of Windows")
+def test_a_tasklist_or_taskkill_that_hangs_holds_nothing_up(monkeypatch, tmp_path):
+    limits, procs, popen = [], [], subprocess.Popen
+
+    def hangs(cmd, **options):
+        limits.append((cmd[0], options.get("timeout")))
+        raise subprocess.TimeoutExpired(cmd, 10)
+    monkeypatch.setattr(bridge.subprocess, "Popen", lambda *a, **k: procs.append(popen(*a, **k)) or procs[-1])
+    monkeypatch.setattr(bridge.subprocess, "run", hangs)
+    try:
+        with pytest.raises(subprocess.TimeoutExpired):
+            bridge.running()
+        with pytest.raises(RuntimeError, match="no end after 1 s"):
+            bridge._run([sys.executable, "-c", "import time; time.sleep(60)"], subprocess.DEVNULL, tmp_path / "log", 1)
+        assert limits == [("tasklist", 10), ("taskkill", 10)] and procs[0].poll() is not None
+    finally:
+        for proc in procs:
+            proc.kill()
+
+
+def test_switching_on_opens_a_closed_ego_lite_the_first_time(env, ego, monkeypatch):
+    real = threading.Thread.start
+
+    def start(self):
+        real(self)
+        if getattr(getattr(self, "_target", None), "__name__", "") == "_begin":
+            time.sleep(0.3)  # the new thread is the faster one
+    monkeypatch.setattr(threading.Thread, "start", start)
+    ego.open = False
+    ask(env, "POST", f"{ADMIN}/flow", {"enabled": True}, code=202)
+    until(lambda: not flow.service().step)
+    assert ego.opened == 1
+
+
+def test_a_failed_save_leaves_no_file_behind(isolated_hub):
+    with pytest.raises(TypeError):
+        core.save("x.json", {"name": object()})
+    assert not list(isolated_hub.glob("*.tmp"))
+    core.save("x.json", {"name": "ả \udc4d"})
+    assert core.read("x.json") == {"name": "ả \udc4d"}
 
 
 # ---- the driver ----

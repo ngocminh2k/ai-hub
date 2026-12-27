@@ -1,17 +1,51 @@
-﻿# AI Hub (LAN, trên NATS)
+﻿# AI Hub
 
-> **Repo này chưa tự chạy được khi vừa tải về:** còn phải tự cài NATS, model và các dịch vụ phía sau. Kế hoạch làm ứng dụng cho Windows và Mac, mở lên và dán link Hugging Face là dùng được: [`KE-HOACH.md`](KE-HOACH.md).
+Biến các máy tính trong nhà hoặc văn phòng thành một hệ thống AI dùng chung. Mọi phần mềm và mọi máy chỉ cần **một địa chỉ và một key** để chat, tạo ảnh, tạo video, chép lời hay chạy model riêng của bạn.
 
-Một địa chỉ trong mạng LAN cho mọi loại AI. File này dành cho người **vận hành** hub.
+- **Cài model bằng một link Hugging Face.** Dán link, hub xem máy nào chạy được, tải về, thử, rồi dùng.
+- **Nhiều máy, một hub.** Mời thêm máy bằng mã 8 số. Hub chia việc cho máy còn rảnh và xếp hàng công bằng giữa các phần mềm.
+- **Google Flow.** Bật một công tắc để tạo ảnh và video bằng tài khoản Google của chính bạn (Windows).
+- **Dùng ở xa qua Tailscale.** Hub không mở ra Internet công khai và không gửi thông tin máy của bạn đi đâu.
 
-- **Muốn gọi hub từ phần mềm khác:** đọc [`docs/API.md`](docs/API.md), hoặc mở `http://ai-hub.local:8131/docs` trên máy bất kỳ trong LAN.
-- **Muốn thêm một máy:** xem mục "Thêm một máy" bên dưới.
+Cách gọi theo chuẩn OpenAI: [`docs/API.md`](docs/API.md), hoặc `http://ai-hub.local:8131/docs` khi hub đang chạy.
 
-Tên máy trong tài liệu là tên ví dụ: `MAIN_PC` là máy chủ hub, `WORKER-PC` là máy tham gia thêm.
+> **Chưa có bản phát hành.** Bộ cài cho Windows và Mac đang được thử. Khi có, link tải nằm ở trang [Releases](https://github.com/ngocminh2k/ai-hub/releases). Kế hoạch: [`KE-HOACH.md`](KE-HOACH.md).
 
-**Repo này không có sẵn**
-- Model và trọng số: mỗi adapter cần một thư mục trong `models/` (thư mục này không nằm trong git).
-- Các dịch vụ hub chuyển tiếp tới, phải tự cài: 9router (chat, ảnh, chép lời), [muse-flow2api](https://github.com/ngocminh2k/muse-flow2api) (Muse và Google Flow; trong tài liệu này gọi là `muse-studio`), model D3. Thiếu dịch vụ nào thì chỉ các model của dịch vụ đó báo `offline`.
+## Cài
+
+**Cần gì:** Windows 10 hoặc 11 (64-bit), hoặc Mac chip Apple (macOS 13.3 trở lên). Model chạy nhanh nhất với card NVIDIA. Không cần cài sẵn Python, Docker hay Git.
+
+1. Tải bộ cài ở trang Releases rồi mở. Hoặc tải cả repo về và mở `setup.bat` (Windows) hay `setup.command` (Mac): file này tải đúng bộ cài đã ghi trong `release.json`, kiểm mã băm rồi mới mở.
+2. Bộ cài chưa có chữ ký trả tiền, nên hệ điều hành sẽ cảnh báo:
+   - **Windows:** bấm **More info**, rồi **Run anyway**.
+   - **Mac:** mở **System Settings**, **Privacy & Security**, bấm **Open Anyway**.
+3. Máy đầu tiên: chọn **Làm máy chủ mới**. Windows hỏi quyền một lần để mở tường lửa cho mạng nhà.
+4. Máy tiếp theo: cài như trên, chọn **Tham gia hub**, gõ mã 8 số hiện ra khi bấm **Mời máy** trên trang của hub.
+
+Hub chạy khi bạn đã đăng nhập vào máy. Đóng cửa sổ thì hub vẫn chạy ở khay hệ thống; muốn tắt hẳn thì chọn **Thoát** ở đó.
+
+## Dùng
+
+- **Mở trang quản lý:** bấm biểu tượng AI Hub ở khay, chọn **Mở AI Hub**.
+- **Thêm model:** mục **Model**, dán link Hugging Face. Hiện nhận model chat và embedding dạng GGUF.
+- **Google Flow:** mục **Dịch vụ**, bật công tắc rồi làm theo các bước. Flow cần trình duyệt ego lite của Citro Labs; hub hỏi trước khi cài. Google có thể hạn chế tài khoản được dùng tự động, và video tốn credit của bạn.
+- **Từ phần mềm khác:** địa chỉ `http://ai-hub.local:8131/v1`, key lấy trên trang quản lý.
+- **Từ xa:** cài [Tailscale](https://tailscale.com) trên cả hai máy, rồi dùng địa chỉ Tailscale của máy chủ.
+
+## Nên biết
+
+- **Đừng mở cổng của hub ra Internet.** Hub chỉ dành cho mạng nhà và Tailscale.
+- Ai có key, hoặc có máy đã tham gia, thì dùng và điều khiển được cả hub. Trong mạng nhà, key đi không mã hoá. Key cũng nằm trong mã QR và link đăng nhập bạn chép; đừng gửi chúng cho người khác.
+- **Máy chủ hỏng:** trên một máy tham gia, mở **Máy này** và bấm **Biến máy này thành máy chủ**. Việc đang chờ và model nằm trên máy hỏng không được mang theo. Đừng chép nguyên ổ đĩa sang máy khác.
+- **Muse và 9router** chưa đi kèm. Đã tự cài thì hub nhận và dùng.
+
+---
+
+# Vận hành bằng tay
+
+Phần dưới dành cho hub chạy từ mã nguồn bằng tác vụ Windows, không dùng ứng dụng. Tên máy là tên ví dụ: `MAIN_PC` là máy chủ hub, `WORKER-PC` là máy tham gia thêm.
+
+Các dịch vụ hub chuyển tiếp tới mà bạn tự cài: 9router (chat, ảnh, chép lời), [muse-flow2api](https://github.com/ngocminh2k/muse-flow2api) (Muse, và Google Flow khi công tắc trong hub đang tắt; trong tài liệu này gọi là `muse-studio`), model D3. Thiếu dịch vụ nào thì chỉ các model của dịch vụ đó báo `offline`. Model tự dựng: mỗi adapter cần một thư mục trong `models/`, không nằm trong git.
 
 **Kiến trúc**
 1. NATS (MAIN_PC, cổng 4222, xác thực bằng token trong `~\.nats-lan\token.txt` hoặc env `AI_HUB_TOKEN_FILE`). Địa chỉ: env `AI_HUB_URL` nếu có; không thì địa chỉ lưu lúc ghép (`~\.nats-lan\hub.json`), qua TLS với chứng chỉ ghim. Không có cả hai thì báo lỗi, không đoán địa chỉ.
@@ -104,7 +138,7 @@ python -c "import secrets,pathlib; (pathlib.Path.home()/'.nats-lan'/'router-key.
 
 | Đường dẫn | Đích |
 |---|---|
-| `POST /v1/chat/completions`, `/v1/responses`, `/v1/messages`, `/v1/images/generations` | `model` bắt đầu bằng `muse-` hoặc `flow-` tới muse-studio, còn lại tới 9router |
+| `POST /v1/chat/completions`, `/v1/responses`, `/v1/messages`, `/v1/images/generations` | model đã cài trên hub tới máy đang giữ nó; `flow-*` do router tự làm khi Google Flow đang bật; `muse-*` (và `flow-*` khi tắt) tới muse-studio; còn lại tới 9router |
 | `/v1/images/edits`, `/v1/images/tasks`, `/v1/videos`, `/v1/media/{tên}` | muse-studio |
 | `/v1/audio/transcriptions`, `/v1/audio/speech`, `/v1/embeddings` | 9router |
 | `/v1/systemone`, `/health` | D3 và registry, qua hub |

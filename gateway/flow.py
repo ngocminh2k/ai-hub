@@ -38,6 +38,7 @@ NO_PROFILE = "no Google Flow account is chosen: choose one on the hub's page, un
 ASK_AGAIN = {"not_started": " Nothing was generated: it can be sent again.",
              **dict.fromkeys(("timeout", "error", "failed"), " It may have been generated or charged: look in Google "
                              "Flow before you send it again.")}
+MAYBE_MADE = ("timeout", "error", "failed", "declined")  # after these no program may ask again by itself
 _service, _service_lock = None, threading.Lock()
 
 
@@ -164,7 +165,10 @@ class Flow:
         with self.look_lock:
             self.status = {**self.status, pid: {"status": code, "message": message[:600] if code != "ok" else None,
                                                 "checked_at": int(time.time())}}
-            self._remember()
+            try:
+                self._remember()
+            except Exception as e:  # never at the cost of what was made
+                print(f"flow: the status was not saved: {type(e).__name__}", flush=True)
 
     def profiles(self):
         """As the API shows them, by id: a new name changes nothing. Chosen ones that are gone come last."""
@@ -266,12 +270,13 @@ class Flow:
                                   "send accept_third_party true to install it with winget")
                 if installed or not winget:  # without winget the owner installs it: `todo` says so
                     self._enable(True)
+                self.wanted, self.error = True, None  # before _begin, which looks at it
                 if (installed or winget) and not self.step:
                     self.step = 2 if installed else 1
                     threading.Thread(target=self._begin, daemon=True).start()
             else:
                 self._enable(False)
-            self.wanted, self.error = body["enabled"], None
+                self.wanted, self.error = False, None
         return self.view()
 
     def _begin(self):
@@ -342,6 +347,7 @@ class Flow:
             for i, (ext, data) in enumerate(refs):
                 paths.append(Path(folder.name, f"{i}{ext}"))
                 paths[-1].write_bytes(data)
+            refs.clear()  # they may wait for long: not in memory
             return ticket, folder, [p.resolve().as_posix() for p in paths]
         except BaseException:
             self._leave(ticket)
@@ -385,10 +391,17 @@ class Flow:
             raise Refused(502, "error", f"Flow gave a file of an unknown type: {out['mime'][:100]}."
                           + ASK_AGAIN["error"], profile=p["name"])
         name = f"flow-{uuid.uuid4().hex}{RESULTS[out['mime']]}"
-        fd, part = tempfile.mkstemp(dir=self._folder("media"), suffix=".tmp")
-        with os.fdopen(fd, "wb") as f:
-            f.write(out["data"])
-        os.replace(part, self.dir / "media" / name)
+        part = None
+        try:
+            fd, part = tempfile.mkstemp(dir=self._folder("media"), suffix=".tmp")
+            with os.fdopen(fd, "wb") as f:
+                f.write(out["data"])
+            os.replace(part, self.dir / "media" / name)
+        except OSError as e:
+            if part:
+                Path(part).unlink(missing_ok=True)
+            raise Refused(502, "error", f"the hub could not save the result: {e.strerror}." + ASK_AGAIN["error"],
+                          profile=p["name"])
         return {"filename": name, "bytes": len(out["data"]), "kind": job.kind, "profile": p["name"]}
 
     def image(self, job, refs, gone):
@@ -414,12 +427,12 @@ class Flow:
                 "status": "queued", "progress": 10, "created_at": now, "updated_at": now, "run": self.run}
         try:
             self._save(f"flow/tasks/{tid}.json", task)
+            answer = {k: task[k] for k in ("id", "task_id", "object", "status", "progress", "created_at")}
+            threading.Thread(target=self._film, args=(task, job, ticket, folder, paths), daemon=True).start()
         except BaseException:
             self._leave(ticket)
             folder.cleanup()
             raise
-        answer = {k: task[k] for k in ("id", "task_id", "object", "status", "progress", "created_at")}
-        threading.Thread(target=self._film, args=(task, job, ticket, folder, paths), daemon=True).start()
         return answer
 
     def _film(self, task, job, ticket, folder, paths):

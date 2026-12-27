@@ -24,10 +24,10 @@ Bản đầu: 2.2, phần Flow của 2.4, 3.1, 3.2 và 4.1. Phần 9router (1.2,
 ## 3. Trang và tài liệu
 
 - [x] 3.1 Mục "Dịch vụ": công tắc, tiến độ, danh sách việc phải làm tay; kiểm chứng: test trình duyệt cho "Dẫn từng bước cho việc phải làm tay" xanh (bản đầu: Flow)
-- [ ] 3.2 `README.md` và `docs/`: bỏ câu "phải tự cài"; kiểm chứng: `tests/test_docs.py` xanh
+- [ ] 3.2 `README.md` và `docs/`: bỏ câu "phải tự cài"; kiểm chứng: `tests/test_docs.py` xanh **Xong cho Flow**
 
 ## 4. Kiểm và phát hành
 
-- [ ] 4.1 Nhờ `security-reviewer` xem `hub/services.py` và đường quản trị; kiểm chứng: không còn lỗi mức CRITICAL hoặc HIGH
+- [ ] 4.1 Nhờ `security-reviewer` xem `hub/services.py` và đường quản trị; kiểm chứng: không còn lỗi mức CRITICAL hoặc HIGH. **Phần Flow đã xem 2026-12-28: 1 lỗi HIGH và 7 lỗi nhẹ hơn, đã sửa, mỗi lỗi có test**
 - [ ] 4.2 Bật cả hai dịch vụ trên một máy không có Docker; kiểm chứng: một ảnh Flow và một câu chat 9router đi qua hub
 - [ ] 4.3 Cài bản này lên máy chủ đang dùng thật, sau khi người dùng đồng ý; kiểm chứng: hub nhận bản Docker đang chạy, không dừng nó

@@ -46,6 +46,8 @@ def main(shell):
         html = {"body": ""}
         # An asset named like "res-288x512" is served at that size; any other is 640x640.
         def svg(url):
+            if "broken" in url:
+                return ""
             size = re.search(r"-(\d+)x(\d+)=", url)
             return SVG.replace('"640" height="640"', f'"{size[1]}" height="{size[2]}"') if size else SVG
 
@@ -88,6 +90,12 @@ def main(shell):
         got = scan(layout_b(chip("src-286x512"), [result, source]), want=9 / 16)
         assert got["image"] == ASB + "res-288x512=s512-rw", got
         assert scan(layout_b(chip("src-286x512"), [source]), want=9 / 16)["image"] is None
+        # An image that is not taken for the result, of another shape or not loaded, is still seen: it was made.
+        for name in ("res-900x400", "broken"):
+            got = scan(layout_b(chip("src1"), [image_tile("src1"), image_tile(name)]))
+            assert got["image"] is None and got["fresh"] == 1, (name, got)
+            got = scan(layout_b(chip("src1"), [image_tile("src1"), image_tile(name)]), before=[f"{ASB}{name}=s1600-rw"])
+            assert got["fresh"] == 0, (name, got)
         browser.close()
 
 

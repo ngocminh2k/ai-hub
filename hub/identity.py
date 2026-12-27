@@ -71,10 +71,14 @@ def _part(directory, data):
     """`data` written in full to a new file in `directory` -> its path."""
     directory.mkdir(parents=True, exist_ok=True)
     fd, path = tempfile.mkstemp(dir=directory, suffix=".tmp")
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=1)
-        f.flush()
-        os.fsync(f.fileno())
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=1)  # ASCII: half an emoji can be written too
+            f.flush()
+            os.fsync(f.fileno())
+    except BaseException:
+        os.unlink(path)
+        raise
     return path
 
 

@@ -3,7 +3,8 @@
 Taken from tools/flow_bridge.py of muse-flow2api, commit 8eb5696 (MIT, see LICENSE in this folder), without its HTTP
 server and its .env. gateway/flow.py is the part that knows the hub. Changed here: a profile is found by its id, the
 page script is cut in three so that check() opens Flow the same way and presses nothing, it says whether it had pressed
-generate when it failed, and ego lite is started through explorer.exe."""
+generate when it failed, and ego lite is started through explorer.exe. An image that the page shows but that is
+not recognised as the result is never a refusal."""
 import json, os, re, shutil, subprocess, tempfile, time, unicodedata, uuid
 from pathlib import Path
 
@@ -39,9 +40,11 @@ const flowScan = ({ files, approved, known, before, want, scroll }) => {
       const i = c.querySelector("img");
       return i ? i.complete && i.naturalWidth > 0 : c.matches("flow-video-ingredient-chip");
     }).length;
-  const image = chips < files ? null : [...document.querySelectorAll("flow-image-tile img")].find((i) =>
+  // Whatever their shape, loaded or not: with one of these something was made.
+  const fresh = [...document.querySelectorAll("flow-image-tile img")]
+    .filter((i) => !before.includes(i.src) && !sources.has(asset(i.src)));
+  const image = chips < files ? null : fresh.find((i) =>
     i.complete && Math.max(i.naturalWidth, i.naturalHeight) > 300 && i.src.startsWith("https://flow.google.com/asb/") &&
-    !before.includes(i.src) && !sources.has(asset(i.src)) &&
     Math.abs(i.naturalWidth / i.naturalHeight / want - 1) < 0.08);
   const thumb = (tile) => tile.querySelector("img.thumbnail");
   const all = [...document.querySelectorAll("flow-video-tile")];
@@ -63,6 +66,7 @@ const flowScan = ({ files, approved, known, before, want, scroll }) => {
     image: image ? image.src : null,
     player: player || null,
     tiles: tiles.length,
+    fresh: fresh.length,
     tileText: tiles.map((t) => t.innerText).join(" ").normalize("NFC"),
     thumbnail: !!tile,
   };
@@ -213,7 +217,7 @@ WORK = r"""  if (FILES.length) {
       if (Date.now() - idleSince < grace || state.thumbnail) continue;
       // No reply and no tile (an attached video can still be uploading) is never a failure.
       // Once approved (or a tile exists) a render takes minutes: idle alone proves nothing.
-      if (!approved && !state.tiles) {
+      if (!approved && !state.tiles && !state.fresh) {
         if (state.reply) fail("declined", "Flow did not start a generation");
       } else if (FAILED.test(state.reply + " " + state.tileText)) {
         reply = state.reply || state.tileText;
@@ -318,7 +322,7 @@ def find_ego() -> str | None:
 
 def running() -> bool:
     found = subprocess.run(["tasklist", "/FI", "IMAGENAME eq ego.exe", "/NH"], capture_output=True,
-                           creationflags=NO_WINDOW)
+                           creationflags=NO_WINDOW, timeout=10)
     return b"ego.exe" in found.stdout.lower()
 
 
@@ -373,8 +377,11 @@ def _run(cmd, stdin, log: Path, timeout: float) -> tuple[int, str]:
             proc.wait(timeout)
         except subprocess.TimeoutExpired:
             if os.name == "nt":
-                subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True,
-                               creationflags=NO_WINDOW)
+                try:
+                    subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True,
+                                   creationflags=NO_WINDOW, timeout=10)
+                except subprocess.TimeoutExpired:
+                    pass
             proc.kill()
             proc.wait()
             raise RuntimeError(f"no end after {timeout:g} s") from None
@@ -466,6 +473,8 @@ def generate(tmp, profile: str, prompt: str, ratio: str, timeout: int, kind: str
         status, message = classify(code, result.get("reply", ""), result["error"])
         if status == 402 and code == "declined" and not result.get("approved"):
             code = "no_credits"
+        elif code == "failed" and kind == "image":
+            status = 502  # an image was seen: whatever Flow says, it may have been charged
         elif code in ("timeout", "error") and (not result.get("pressed", True)
                                                or message.startswith("Rejected the spend approval")):
             code = "not_started"  # nothing was generated or charged

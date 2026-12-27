@@ -507,6 +507,7 @@ Mở `data[0].url` là có ảnh (không cần key). Với `cx/*`, ảnh nằm t
 
 - `n` không có tác dụng: mỗi yêu cầu một ảnh.
 - Dùng `images` (danh sách) cho ảnh mẫu. Gửi danh sách trong trường `image` thì bị bỏ qua mà không báo lỗi.
+- **Tắt tự gửi lại khi gọi `flow-*`.** Lỗi có `reason` là `timeout`, `error`, `failed` hoặc `declined` nghĩa là Flow có thể đã tạo và đã tính lượt; gửi lại là tạo và trả thêm lần nữa. Hub kèm header `x-should-retry: false` để OpenAI SDK không tự gửi lại các lỗi này. Phần mềm khác không đọc header đó thì phải tự tắt (retry về 0). Với OpenAI SDK cũng nên đặt `max_retries=0`: SDK vẫn tự gửi lại khi nó hết giờ chờ hoặc đứt kết nối.
 - Tài khoản Flow có số lượt ảnh giới hạn mỗi ngày. Hết lượt thì `auto` chuyển sang tài khoản đã chọn kế tiếp; hết cả thì trả 402 kèm lời của Flow, gồm cả lúc có lượt lại.
 - Khi hub tự làm Flow (mục 3.7), file mẫu của `flow-*` là data URL, base64, hoặc link `/v1/media/flow-...` của chính hub. Link khác trả 422 `remote_media_not_allowed`: hub không tải hộ địa chỉ người khác đưa. Muse vẫn nhận link công khai.
 - Các link khác của hub không dùng làm ảnh mẫu được. Tải ảnh về rồi gửi lại bằng data URL.
@@ -917,7 +918,7 @@ Hầu hết lỗi có dạng:
 | 413 | Vượt giới hạn dung lượng (mục 11) | Gửi file nhỏ hơn, hoặc dùng `/v1/files` |
 | 422 | Trường thiếu hoặc sai kiểu; JSON gửi mà thiếu `Content-Type: application/json` | Đọc `message` |
 | 429 | Đang bận hoặc hàng chờ đầy | Chờ số giây trong `Retry-After` (không có thì 30 giây) rồi gửi lại |
-| 502 | Dịch vụ phía sau lỗi, hoặc Muse từ chối nội dung | Đọc `message`. Bị từ chối nội dung thì sửa câu lệnh; lỗi khác thì thử lại một, hai lần |
+| 502 | Dịch vụ phía sau lỗi, hoặc Muse từ chối nội dung | Đọc `message`. Bị từ chối nội dung thì sửa câu lệnh; lỗi khác thì thử lại một, hai lần, trừ `flow-*` (mục 5) |
 | 503 | Dịch vụ, hub hoặc máy chạy model đang tắt. Cũng có thể do **viết sai tên model**: với `/v1/jobs`, và với `cx/*` (khi đó `message` có `model_not_found` và `Retry-After` dài khoảng 30 phút: đừng thử lại) | So tên với `GET /v1/models`; đúng rồi thì thử lại sau 10 tới 30 giây, tối đa vài lần |
 | 504 | Quá 900 giây không có trả lời | Đừng gửi lại ngay: việc cũ có thể vẫn đang chạy |
 | 507 | Kho file của hub đầy | Chờ; file tự xoá sau 24 giờ |

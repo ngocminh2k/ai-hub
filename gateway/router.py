@@ -77,6 +77,7 @@ NINE_LISTS = {"chat": "/v1/models", "image": "/v1/models/image", "stt": "/v1/mod
               "tts": "/v1/models/tts", "embedding": "/v1/models/embedding"}
 
 ID = r"[A-Za-z0-9._-]+"
+NO_RETRY = {"x-should-retry": "false"}  # OpenAI's SDK sends a 5xx again by itself: that would be paid for again
 # (methods, whole path, destination). "model": muse-studio for muse-*/flow-* models, else 9router.
 ROUTES = [(m.split(), re.compile(p), to) for m, p, to in (
     ("POST", r"/v1/(chat/completions|responses|messages|images/generations)", "model"),
@@ -814,10 +815,11 @@ class H(d3_gateway.H):
         except flow.Gone:
             return
         except flow.Refused as e:
-            return self._fail(e.code, e.msg, {"Retry-After": "30"} if e.code == 429 else None, e.reason, e.details)
+            headers = {"Retry-After": "30"} if e.code == 429 else NO_RETRY if e.reason in flow.MAYBE_MADE else None
+            return self._fail(e.code, e.msg, headers, e.reason, e.details)
         except Exception as e:
             print(f"flow: {type(e).__name__}: {e}", flush=True)
-            return self._fail(500, f"the hub failed: {type(e).__name__}", reason="error")
+            return self._fail(500, f"the hub failed: {type(e).__name__}", NO_RETRY, "error")
         _relink(out, base_url(self.headers.get_all("Host") or [], self.connection.getsockname()))
         self._send(code, out)
 
@@ -826,6 +828,7 @@ class H(d3_gateway.H):
 
         def work():
             job, refs = flow.job(path, fields, lambda host: base_url([host], sock) == f"http://{host}")
+            fields.clear()  # a job that waits keeps no files in memory; `refs` is emptied once they are on disk
             if job.kind == "video":
                 return 200, flow.service().video(job, refs)
             return 200, flow.service().image(job, refs, serve.Answer(self.connection)._gone)
@@ -1030,6 +1033,7 @@ class H(d3_gateway.H):
                 return self._ask(found, path, body)
         if (body is not None and (to == "muse-studio" or model in flow.MODELS) and flow.on()
                 and flow.model_of(fields := flow.parse(self.headers.get("Content-Type"), body))):
+            body = None  # see _flow_make
             return self._flow_make(path, fields)
         if to == "model":
             to = "muse-studio" if model.startswith(("muse-", "flow-")) else "9router"
