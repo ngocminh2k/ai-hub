@@ -205,6 +205,7 @@ class _Job:
         self.order, self.name = order, order["name"]
         self.stopped, self.wake, self.ended = False, asyncio.Event(), asyncio.Event()
         self.state, self.done, self.total = "downloading", 0, size(order)
+        self.runner = 0  # bytes of `total` that are llama.cpp: they come first
         self.told = self.now  # what the hub knows of it
         self.adapter = None  # while it is tested
 
@@ -437,7 +438,7 @@ class Installer:
         """Tell the hub how far a model is."""
         order = self.wanted[name]
         fresh = {"v": 1, "name": name, "rev": order["rev"], "state": "pending", "bytes_done": 0,
-                 "bytes_total": size(order), "vram_mb": None, "error": None}
+                 "bytes_total": size(order), "runner_bytes": 0, "vram_mb": None, "error": None}
         async with self.telling:
             self.have[name] = {**fresh, **({} if new else self.have.get(name, {})), "install_id": order["install_id"],
                                **news, "ts": time.time()}
@@ -560,7 +561,8 @@ class Installer:
         await self._say(name, state="downloading", error=None)
         build = await self._build() if order["runner"] == "llama" else None
         await self._get(job, folder, build)
-        await self._say(name, state="preparing", bytes_done=job.total, bytes_total=job.total, error=None)
+        job.done = job.total
+        await self._progress(job, "preparing")
         if order["runner"] == "recipe":
             await self._watched(job, partial(self._environment, job, folder))
         adapter = await in_thread(partial(self._adapter, order, folder, build))
@@ -580,6 +582,10 @@ class Installer:
             job.adapter = None
         self.tested[order["install_id"]] = adapter
 
+    async def _progress(self, job, state, error=None):
+        await self._say(job.name, state=state, bytes_done=job.done, bytes_total=job.total, runner_bytes=job.runner,
+                        error=error)
+
     async def _watched(self, job, work):
         """Do `work` in a thread and tell the hub every second how far it is."""
         task = asyncio.ensure_future(in_thread(work))
@@ -587,7 +593,7 @@ class Installer:
             while not (await asyncio.wait({task}, timeout=1))[0]:
                 if job.told != job.now:
                     job.told = job.now
-                    await self._say(job.name, state=job.state, bytes_done=job.done, bytes_total=job.total, error=None)
+                    await self._progress(job, job.state)
             return task.result()
         finally:
             task.cancel()
@@ -618,15 +624,15 @@ class Installer:
             if time.monotonic() - moved >= GIVE_UP:
                 raise error
             job.told = job.now
-            await self._say(job.name, state="downloading", bytes_done=job.done, bytes_total=job.total,
-                            error={"code": error.code, "message": error.message})  # why it stands still
+            # why it stands still
+            await self._progress(job, "downloading", {"code": error.code, "message": error.message})
             await job.sleep(WAITS[min(tries, len(WAITS) - 1)])
             tries += 1
 
     def _download(self, job, folder, build, token):
         order = job.order
         if order["runner"] == "llama":
-            before = runner_bytes(build[0])
+            before = job.runner = runner_bytes(build[0])
             job.total = before + size(order)
             tools.ensure("llama.cpp", build[0], lambda done, _: job.step(done))
             return fetch.download(order["repo"], order["commit"], order["files"], folder, token,

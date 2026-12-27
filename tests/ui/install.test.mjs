@@ -5,7 +5,7 @@ import { size } from "../../gateway/ui/lib.js";
 import { errorText } from "../../gateway/ui/try.js";
 
 const A = { id: "a", name: "PC-A", online: true };
-const m = (state, more) => ({ state, machine: A, bytes_done: 21e8, bytes_total: 5e9, error: null, ...more });
+const m = (state, more) => ({ state, machine: A, bytes_done: 21e8, bytes_total: 5e9, runner_bytes: 0, error: null, ...more });
 const err = (code, message = "") => ({ code, message });
 
 test("every state has its sentence", () => {
@@ -23,10 +23,10 @@ test("every state has its sentence", () => {
 });
 
 test("the program that runs models is named while it is what is being fetched", () => {
-  const first = { own: 42e8 }; // 0,8 GB of the 5,0 are llama.cpp
-  assert.match(i.progressText(m("downloading", { bytes_done: 4e8 }), first), /^Đang tải bộ chạy model 8% /);
-  assert.match(i.progressText(m("downloading", { bytes_done: 9e8 }), first), /^Đang tải 18% /);
-  assert.match(i.progressText(m("downloading", { bytes_done: 0 }), { own: 5e9 }), /^Đang tải 0% /);
+  const first = { runner_bytes: 8e8 }; // of the 5,0 GB
+  assert.match(i.progressText(m("downloading", { ...first, bytes_done: 4e8 })), /^Đang tải bộ chạy model 8% /);
+  assert.match(i.progressText(m("downloading", { ...first, bytes_done: 9e8 })), /^Đang tải 18% /);
+  assert.match(i.progressText(m("downloading", { bytes_done: 0 })), /^Đang tải 0% /);
 });
 
 test("each error of docs/API.md says what is wrong, an unknown one too", () => {

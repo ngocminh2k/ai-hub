@@ -816,11 +816,13 @@ def choosing():
              "options": [option("Q4_K_M", 9, 9728, b), option("Q8_0", 13, 13312, a), option("F16", 24, 25600, None)],
              "gguf_repos": []}
     model = {"rev": 1, "repo": "org/m", "commit": "a" * 40, "kind": "chat", "runner": "llama", "license": "mit",
-             "context": 8192, "vram_mb": 6144, "bytes_done": 21 * 10**8, "bytes_total": 5 * 10**9, "error": None, "move": None}
+             "context": 8192, "vram_mb": 6144, "bytes_done": 21 * 10**8, "bytes_total": 5 * 10**9, "runner_bytes": 0,
+             "error": None, "move": None}
     on_a, on_b = {"id": a, "name": "PC", "online": True}, {"id": b, "name": "PC", "online": True}
     full = {"code": "disk_full", "message": "3072 MB more free disk space is needed"}
     listed = {"hf_token": True, "recipes": [
-        {"name": "moss", "title": "Moss", "license": "mit", "commercial": True, "vram_mb": 6000, "download_bytes": 4 * 10**9, "installed": False}],
+        {"name": "moss", "title": "Moss", "repo": "org/moss", "license": "mit", "commercial": True, "vram_mb": 6000,
+         "download_bytes": 4 * 10**9, "installed": False}],
         "models": [{**model, "name": "one", "install_id": "1", "machine": on_a, "state": "downloading"},
                    {**model, "name": "three", "install_id": "3", "machine": on_a, "state": "testing"},
                    {**model, "name": "two", "install_id": "2", "machine": on_b, "state": "failed", "error": full},
@@ -836,6 +838,7 @@ def choosing():
     expect(going).to_contain_text("Đang tải 42% (2,1 GB / 5,0 GB) trên PC (0001)")
     expect(going).to_contain_text("Cài hỏng: ổ đĩa của PC (0002) còn thiếu 3,0 GB.")
     expect(page.locator("#recipes")).to_contain_text("Có sẵn công thức")
+    expect(page.get_by_role("button", name="Xem Moss", exact=True)).to_be_visible()
     expect(page.locator("#models li").filter(has_text="qwen")).to_have_count(1)
     for theme in ("light", "dark"):
         for width in (1180, 728, 390):

@@ -447,6 +447,7 @@ class Line(_Tickets):
         self.line, self.machine = line, machine
         self.held = {}   # id -> its `tries`: the tickets this process has started
         self.calls = {}  # id -> (job, future of the answer): the direct calls
+        self.closed = False  # refuse() was called: a call that came in now would wait for nobody
 
     async def start(self):
         await super().start()
@@ -535,10 +536,12 @@ class Line(_Tickets):
         gave to finish(). HubError caller_full, line_full, stopping; expired: not started within `seconds`.
         Cancel this when the caller leaves."""
         jid, done = uuid.uuid4().hex, asyncio.get_running_loop().create_future()
-        self.calls[jid] = job, done
         try:
             async with self.lock:
+                if self.closed:
+                    raise core.HubError("stopping", "the machine is stopping")
                 self._check(self.line, caller)
+                self.calls[jid] = job, done  # before the write: a ticket without its call is a left over one
                 t = await self._write(Ticket(self.line, jid, 0, caller, only=self.machine))
                 self.changed.set()  # the watch says nothing of a ticket that is known already
             await asyncio.wait({done}, timeout=seconds)
@@ -546,11 +549,14 @@ class Line(_Tickets):
                 return await done
             raise core.HubError("expired", "it did not start in time")
         finally:  # a ticket that is still there is a left over one now
-            del self.calls[jid]
+            self.calls.pop(jid, None)
 
     async def refuse(self):
-        """The worker takes no new job: tell the direct calls that wait."""
-        for jid, (_, done) in list(self.calls.items()):
+        """The worker takes no new job, for good: tell the direct calls that wait, and every one that still comes."""
+        self.closed = True
+        async with self.lock:  # a ticket that is being written is there after this
+            calls = list(self.calls.items())
+        for jid, (_, done) in calls:
             if jid not in self.held and await self._withdraw(self.tickets.get(jid)) and not done.done():
                 done.set_exception(core.HubError("stopping", "the machine is stopping"))
 

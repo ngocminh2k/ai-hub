@@ -275,7 +275,8 @@ def _unsupported(result, info, token, deadline):
         result["gguf_repos"] = [
             m["id"] for m in _list(found)[:10] if isinstance(m, dict) and not m.get("private")
             and isinstance(m.get("id"), str) and fetch.REPO.fullmatch(m["id"]) and m["id"] != repo]
-    what = info["pipeline"] or info["model_type"] or "unknown"
+    kind = info["pipeline"] or info["model_type"] or None
+    what = kind or "unknown"
     if result["gguf_repos"]:
         reason, message = "use_gguf", "this format cannot run yet; choose one of its GGUF versions"
     elif info["auto_map"] or any(LOADERS.search(name) for name in info["files"]):
@@ -283,7 +284,7 @@ def _unsupported(result, info, token, deadline):
         message = f"this {what} model needs code from its author, and the hub never runs code from a repository"
     else:
         reason, message = "unknown_type", f"{what} models are not supported yet"
-    result["unsupported"] = {"reason": reason, "message": message}
+    result["unsupported"] = {"reason": reason, "type": kind, "message": message}
 
 
 # Files

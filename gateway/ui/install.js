@@ -63,15 +63,15 @@ export function whyFailed(error, machine) {
   return FAILED[error?.code] || "máy không nói rõ lý do";
 }
 
-/** One install, or the new half of a move, in one sentence. own: bytes of the model alone, left: seconds, if known. */
-export function progressText({ state, machine, bytes_done: done, bytes_total: total, error }, { own, left } = {}) {
+/** One install, or the new half of a move, in one sentence. left: seconds, if known. */
+export function progressText({ state, machine, bytes_done: done, bytes_total: total, runner_bytes: runner, error }, { left } = {}) {
   const on = machine.name;
   if (state === "ready") return `Sẵn sàng trên ${on}.`;
   if (state === "failed") return `Cài hỏng: ${whyFailed(error, on)}.`;
   if (!machine.online) return `${on} đang tắt. Bật máy đó lại là cài tiếp.`;
   if (state === "downloading") {
     if (error) return `Mạng đang lỗi, ${on} tự thử lại. Đã tải ${percent(done, total)}%.`;
-    const what = own && done < total - own ? "Đang tải bộ chạy model" : "Đang tải";
+    const what = done < runner ? "Đang tải bộ chạy model" : "Đang tải";
     return `${what} ${percent(done, total)}% (${size(done)} / ${size(total)}) trên ${on}${left ? `, còn khoảng ${about(left)}` : ""}`;
   }
   if (state === "preparing") return `Đang chuẩn bị trên ${on}…`;
@@ -98,7 +98,6 @@ export function fitOf(row, vram, free) {
 export function mountInstall(ctx) {
   const { state, api } = ctx;
   const { node: dialog, open, fill, closer } = ctx.dialog;
-  const own = new Map(); // install id -> bytes of the model alone, seen before the machine added the program that runs it
   const speed = new Map(); // install id and machine -> [when, bytes] of the first look at this download
   let seen = null; // what inspect said, while the chooser is open
   let source = "";
@@ -116,12 +115,11 @@ export function mountInstall(ctx) {
   const path = (name) => `/v1/admin/models/${encodeURIComponent(name)}`;
   const label = (id, name) => ctx.machines().find((m) => m.id === id)?.label || name;
   const titled = (half) => ({ ...half, machine: { ...half.machine, name: label(half.machine.id, half.machine.name) } });
-  const bytesOf = (m) => own.get(m.install_id) || m.bytes_total;
+  const bytesOf = (m) => m.bytes_total - m.runner_bytes; // of the model alone
 
   /** Every new list goes through here, before it is shown. */
   function heard(models) {
     for (const m of models) {
-      if (m.state === "pending" || m.state === "ready") own.set(m.install_id, m.bytes_total);
       for (const half of [m, m.move]) {
         if (!half) continue;
         const id = `${m.install_id} ${half.machine.id}`;
@@ -239,11 +237,10 @@ export function mountInstall(ctx) {
   }
 
   function unsupported() {
-    const { reason, message } = seen.unsupported || {};
-    const type = /^(?:this )?([\w-]+) models? /.exec(message || "")?.[1];
+    const { reason, type } = seen.unsupported || {};
     if (reason === "use_gguf") return "Dạng gốc của model này chưa chạy được. Chọn một bản GGUF của nó ở dưới.";
     if (reason === "needs_code") return `Model này${type ? ` (loại ${type})` : ""} cần chạy code của tác giả. Hub không bao giờ chạy code lấy từ một link.`;
-    return type && type !== "unknown" ? `Đây là model loại ${type}. Hub chưa hỗ trợ loại này.` : "Hub chưa có cách chạy model này.";
+    return type ? `Đây là model loại ${type}. Hub chưa hỗ trợ loại này.` : "Hub chưa có cách chạy model này.";
   }
 
   /** The machines of a version with what /v1/machines says about them. */
@@ -376,7 +373,7 @@ export function mountInstall(ctx) {
     const going = all.filter((m) => !broken.includes(m) && (m.move || m.state !== "ready"));
     const now = going.map((m) => {
       const half = titled(m.move || m);
-      return { m, half, text: progressText(half, { own: bytesOf(m), left: secondsLeft(m, half) }) };
+      return { m, half, text: progressText(half, { left: secondsLeft(m, half) }) };
     });
     paint($("installing"), [now.map(({ m, half, text }) => [m.rev, half.state, half.bytes_done, text]), broken, ctx.machines().map((x) => [x.id, x.label])], () => [
       broken.map((m) => {
@@ -454,7 +451,7 @@ export function mountInstall(ctx) {
     if (!m) return;
     const half = m.move || m;
     const homes = [m.machine, m.move?.machine].filter(Boolean).map((x) => label(x.id, x.name)).join(" và ");
-    const bytes = m.state === "ready" ? bytesOf(m) : Math.min(m.bytes_done, bytesOf(m));
+    const bytes = m.state === "ready" ? bytesOf(m) : Math.max(0, m.bytes_done - m.runner_bytes);
     const jobs = (state.queue || []).filter((j) => j.model === name && j.state === "waiting").length;
     const wrong = el("p", { class: "bad", role: "alert" });
     open();
@@ -534,7 +531,7 @@ export function mountInstall(ctx) {
         el("div", { class: "grow" }, el("h3", null, r.title || r.name), el("small", { class: "soft" },
           [`tải ${size(r.download_bytes)}`, `cần ${gb(r.vram_mb)}`, r.license, r.commercial === false && "chỉ dùng phi thương mại"].filter(Boolean).join(", "))),
         here(r.name) ? button("Để hub quản lý", (e) => adopt(r.name, e.currentTarget), { dataset: { f: `adopt ${r.name}` }, "aria-label": `Để hub quản lý ${r.name}` })
-          : r.repo && button("Xem", () => look(r.repo), { dataset: { f: `recipe ${r.name}` }, "aria-label": `Xem ${r.title || r.name}` }))))),
+          : button("Xem", () => look(r.repo), { dataset: { f: `recipe ${r.name}` }, "aria-label": `Xem ${r.title || r.name}` }))))),
       state.installs?.hf_token && el("p", { class: "row soft after" }, el("small", null, "Đã lưu token Hugging Face cho mọi máy."),
         button("Xoá token", async () => ctx.toast((await saveToken("DELETE")) || "Đã xoá token Hugging Face."), { dataset: { f: "forget" } })),
     ]);
@@ -568,6 +565,6 @@ export function mountInstall(ctx) {
     },
     /** Models whose install went wrong, for the headline. */
     broken: () => list().filter((m) => (m.move || m).state === "failed").map((m) => ({ name: m.name, half: titled(m.move || m), move: Boolean(m.move) })),
-    stop() { asking?.abort(); asking = null; waiting(false); $("source").value = ""; seen = null; trouble = token = ""; $("look-problem").textContent = ""; own.clear(); speed.clear(); },
+    stop() { asking?.abort(); asking = null; waiting(false); $("source").value = ""; seen = null; trouble = token = ""; $("look-problem").textContent = ""; speed.clear(); },
   };
 }

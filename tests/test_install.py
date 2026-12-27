@@ -256,17 +256,17 @@ def test_a_link_becomes_a_model_that_answers(hub):
     a.held("verify")
     hub.until(lambda: hub.model()["state"] == "preparing")
     now = hub.model()
-    assert now["bytes_done"] == now["bytes_total"] > len(DATA)  # with the program that runs it
+    assert now["bytes_done"] == now["bytes_total"] == now["runner_bytes"] + len(DATA) > len(DATA)
     assert NAME not in hub.catalog()
     a.hold("test")
     a.let_go("verify")
     hub.until(lambda: hub.model()["state"] == "testing")
     a.let_go("test")
     m = hub.ready()
-    assert m["error"] is None and m["bytes_done"] == m["bytes_total"] == len(DATA)
+    assert m["error"] is None and m["bytes_done"] == m["bytes_total"] == len(DATA) and m["runner_bytes"] == 0
     have = json.loads(hub.keys(f"have.{a.id}.")[f"have.{a.id}.{NAME}"])
     assert have["vram_mb"] > 0 and set(have) == {"v", "name", "install_id", "rev", "state", "bytes_done",
-                                                 "bytes_total", "vram_mb", "error", "ts"}
+                                                 "bytes_total", "runner_bytes", "vram_mb", "error", "ts"}
     hub.until(lambda: NAME in hub.catalog())
     assert hub.until(lambda: hub.chat("xin chào"))
     folder, = a.folders()
@@ -458,8 +458,8 @@ def test_a_recipe_gets_its_own_python_and_is_killed_while_that_is_made(hub):
         "    print(json.dumps({'ok': True, 'n': json.loads(line)['n'], 'size': size}), flush=True)\n")
     a = hub.machine()
     recipe, = hub.get(ADMIN)["recipes"]
-    assert recipe == {"name": "scorer", "title": "Scorer", "license": "mit", "commercial": True, "vram_mb": 10,
-                      "download_bytes": 5000, "installed": False}
+    assert recipe == {"name": "scorer", "title": "Scorer", "repo": "org/scorer", "license": "mit", "commercial": True,
+                      "vram_mb": 10, "download_bytes": 5000, "installed": False}
     a.hold("env")
     hub.install("org/scorer")
     a.held("env")
@@ -528,8 +528,10 @@ def test_with_no_hub_to_ask_a_model_that_was_ready_serves_and_stays(hub, isolate
     a = hub.machine()
     hub.install()
     hub.ready()
+    file = isolated_hub / "models.json"
+    hub.until(lambda: json.loads(file.read_text())["ready"])  # the last write: a later one would bring the file back
     hub.router_dies()
-    (isolated_hub / "models.json").unlink()
+    file.unlink()
     hub.lose_bucket()
     a.kill()
     a.start()
@@ -895,6 +897,7 @@ def test_a_model_without_a_way_to_run_is_not_installed(hub):
     hub.machine()
     code, seen = hub.ask("POST", f"{ADMIN}/inspect", {"source": "org/diffusion"})
     assert code == 200 and seen["unsupported"]["reason"] == "unknown_type" and seen["options"] == []
+    assert seen["unsupported"]["type"] is None  # nothing there says what it is
     code, reason, more = hub.refused("POST", ADMIN, {"repo": "org/diffusion", "commit": COMMIT})
     assert (code, reason, more["unsupported"]["reason"]) == (422, "unsupported", "unknown_type")
 

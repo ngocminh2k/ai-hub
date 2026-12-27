@@ -231,6 +231,7 @@ def test_a_type_the_hub_cannot_run_is_named(serve):
     r = look(serve, "unknown-type")
     assert (r["runner"], r["options"], r["unsupported"]["reason"]) == (None, [], "unknown_type")
     assert "automatic-speech-recognition" in r["unsupported"]["message"]
+    assert r["unsupported"]["type"] == "automatic-speech-recognition"
 
 
 def test_a_recipe_is_recognised_without_asking_hugging_face(hf_server):
@@ -374,7 +375,7 @@ def test_a_renamed_repo_is_followed_to_its_new_name(serve):
 def test_a_model_that_needs_its_own_code_is_refused(serve):
     r = look(serve, "needs-code")
     assert (r["runner"], r["options"], r["unsupported"]["reason"]) == (None, [], "needs_code")
-    assert "image-text-to-text" in r["unsupported"]["message"]
+    assert "image-text-to-text" in r["unsupported"]["message"] and r["unsupported"]["type"] == "image-text-to-text"
 
 
 def test_a_loader_script_alone_means_code_too(serve):

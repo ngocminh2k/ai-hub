@@ -742,6 +742,10 @@
                }
               ]
              },
+             "repo": {
+              "type": "string",
+              "description": "Gửi vào source của /v1/admin/models/inspect để cài"
+             },
              "license": {
               "anyOf": [
                {
@@ -798,6 +802,7 @@
            "state": "downloading",
            "bytes_done": 2100000000,
            "bytes_total": 5027783488,
+           "runner_bytes": 0,
            "error": null,
            "move": null
           }
@@ -918,6 +923,7 @@
          "state": "downloading",
          "bytes_done": 2100000000,
          "bytes_total": 5027783488,
+         "runner_bytes": 0,
          "error": null,
          "move": null
         }
@@ -1074,6 +1080,17 @@
                 "unknown_type",
                 "use_gguf"
                ]
+              },
+              "type": {
+               "anyOf": [
+                {
+                 "type": "string"
+                },
+                {
+                 "type": "null"
+                }
+               ],
+               "description": "Loại model theo Hugging Face, null khi không rõ"
               },
               "message": {
                "type": "string"
@@ -1387,6 +1404,7 @@
          "state": "downloading",
          "bytes_done": 2100000000,
          "bytes_total": 5027783488,
+         "runner_bytes": 0,
          "error": null,
          "move": null
         }
@@ -1545,6 +1563,7 @@
          "state": "downloading",
          "bytes_done": 2100000000,
          "bytes_total": 5027783488,
+         "runner_bytes": 0,
          "error": null,
          "move": null
         }
@@ -1667,6 +1686,7 @@
          "state": "downloading",
          "bytes_done": 2100000000,
          "bytes_total": 5027783488,
+         "runner_bytes": 0,
          "error": null,
          "move": null
         }
@@ -5456,6 +5476,10 @@
      "bytes_total": {
       "type": "integer"
      },
+     "runner_bytes": {
+      "type": "integer",
+      "description": "Phần của bytes_total dành cho bộ chạy model, tải trước file model"
+     },
      "error": {
       "anyOf": [
        {
@@ -5512,6 +5536,10 @@
          },
          "bytes_total": {
           "type": "integer"
+         },
+         "runner_bytes": {
+          "type": "integer",
+          "description": "Phần của bytes_total dành cho bộ chạy model, tải trước file model"
          },
          "error": {
           "anyOf": [

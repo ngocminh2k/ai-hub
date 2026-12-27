@@ -204,7 +204,7 @@ class FakeNC:
             raise MaxPayloadError
 
     async def subscribe(self, *a, **kw):
-        return SimpleNamespace(unsubscribe=_nothing)
+        return SimpleNamespace(unsubscribe=_nothing, drain=_nothing)
 
     flush = staticmethod(_nothing)
 

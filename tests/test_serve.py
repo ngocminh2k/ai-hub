@@ -386,6 +386,48 @@ def test_the_second_chat_waits_for_the_first(hub, pc):
     clean(hub, a)
 
 
+# ---- a model that is taken out (moved, removed) at the very moment a call comes ----
+
+def test_a_chat_that_comes_while_the_model_goes_away_is_told(hub, pc, monkeypatch):
+    """It was accepted before the model went, and reaches the line when nobody takes from it any more."""
+    a, read, reading, go = pc(), serve._read, threading.Event(), threading.Event()
+    chat(hub)
+
+    def slow(*args):
+        reading.set()
+        assert go.wait(20)
+        return read(*args)
+    monkeypatch.setattr(serve, "_read", slow)
+    with ThreadPoolExecutor(1) as pool:
+        call = pool.submit(chat, hub)
+        assert reading.wait(5)
+        gone = asyncio.run_coroutine_threadsafe(a.w.remove(INSTALL), hub.loop)
+        time.sleep(0.5)  # it has told the calls it knows of
+        assert a.slot.gone and not gone.done()
+        go.set()
+        code, _, out = call.result(3)
+        assert (code, out["error"]["reason"]) == (503, "stopping")
+        gone.result(3)
+    assert not a.slot.line.calls and not a.slot.tasks
+
+
+def test_a_chat_the_hub_had_sent_when_the_model_went_away_is_told(hub, pc):
+    a = pc()
+    chat(hub)
+
+    async def go():
+        time.sleep(1)  # nothing is read meanwhile: the chat is on this machine and nobody has seen it
+        await a.w.remove(INSTALL)
+    with ThreadPoolExecutor(1) as pool:
+        gone = asyncio.run_coroutine_threadsafe(go(), hub.loop)
+        time.sleep(0.2)
+        call = pool.submit(chat, hub)
+        code, _, out = call.result(4)
+        assert (code, out["error"]["reason"]) == (503, "stopping")
+        gone.result(3)
+    assert chat(hub)[0] == 503 and INSTALL not in a.w.slots
+
+
 def test_a_loaded_model_answers_without_a_pause(hub, pc):
     """The line must tell its own machine at once that a call waits, not at the next look a second later."""
     pc()

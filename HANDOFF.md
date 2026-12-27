@@ -20,15 +20,17 @@ Kế hoạch nằm ở `KE-HOACH.md`, spec và danh sách việc ở `openspec/c
 
 ## Đang dở
 
-- **Chat bị treo, hiếm:** chuyển model đi rồi về ngay thì câu chat kế tiếp có thể không được trả lời. Bắt được bằng `test_moved_away_and_straight_back`, khoảng 1 trên 30 lần. Phải sửa xong mới đưa lên hub thật.
+- **Rà bảo mật ứng dụng (Đ1 5.2)** tìm được hai lỗi nặng và sáu lỗi nhẹ hơn, đang sửa. Chưa đẩy nhánh và chưa phát bộ cài trước khi sửa xong. Bộ cài đã dựng là bản trước khi sửa, phải dựng lại.
+
+Lỗi chat bị treo khi chuyển model đi rồi về ngay đã sửa: 40 trên 40 lần chạy lại đều qua.
 
 ## Làm tiếp theo thứ tự
 
-1. Sửa lỗi treo ở trên, chạy lại toàn bộ test.
+1. Sửa xong các lỗi bảo mật ở trên, chạy lại toàn bộ test, dựng lại bộ cài.
 2. Đẩy nhánh để GitHub Actions chạy `tests.yml` và `desktop.yml`: lần đầu có kết quả trên Mac.
 3. Đưa bản mới lên hub thật, cài thử một model nhỏ trên GPU.
 4. Thử tay bộ cài trên một máy Windows khác: UAC đồng ý và từ chối, SmartScreen, máy chưa có WebView2, nâng cấp, gỡ, nhận hub đang chạy bằng tác vụ thật.
-5. README và `release.json` (Đ1 4.2, 4.3), rà bảo mật phần Rust (Đ1 5.2), đo trên hai máy (Đ2 4.5).
+5. README và `release.json` (Đ1 4.2, 4.3), đo trên hai máy (Đ2 4.5).
 6. Công thức model nhạc (Đ2 7.x), rồi Flow và Muse trong `services/flow/` (Đ3).
 
 ## Phải nhớ

@@ -125,9 +125,7 @@ class Worker:
         if not slot or slot.gone:
             return
         slot.gone = True
-        for s in slot.subs:
-            await s.unsubscribe()
-        slot.subs = []
+        await self._deaf([slot])
         for t in slot.waiting:  # that turn comes after other models' jobs
             t.cancel()
         if slot.line:
@@ -143,6 +141,18 @@ class Worker:
                 print(f"{slot.name}: state failed: {type(e).__name__}: {e}", flush=True)
         del self.slots[key], self.used[key]
         self.cpu_warned.discard(key)
+
+    async def _deaf(self, slots):
+        """No more calls to these models. unsubscribe() would drop those the hub has sent already, without a word to
+        whoever waits for the answer: drain() lets them in first, to be told."""
+        async def end(s):
+            try:
+                await asyncio.wait_for(s.drain(), 2)
+            except Exception:  # the hub is away. Without this the client would ask for calls again when it is back
+                self.nc._remove_sub(s._id)
+        await asyncio.gather(*(end(s) for slot in slots for s in slot.subs))
+        for slot in slots:
+            slot.subs = []
 
     async def _open(self, slot):
         """Let jobs reach this model."""
@@ -598,11 +608,10 @@ class Worker:
         self.draining = True
         if self.installer:
             await self.installer.stop()
-        for s in [*self.subs, *(s for slot in self.slots.values() for s in slot.subs)]:
+        for s in self.subs:
             await s.unsubscribe()
         self.subs = []
-        for slot in self.slots.values():
-            slot.subs = []
+        await self._deaf(self.slots.values())
         work = {t for slot in self.slots.values() if slot.line for t in self._closing(slot)}
         return not work or not (await asyncio.wait(work, timeout=seconds))[1]
 

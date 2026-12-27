@@ -244,7 +244,7 @@ curl -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
 ```
 
 - `options` là các bản nén, mỗi bản có `download_bytes`, `vram_mb`, `suggested_machine` và bảng `machines`. Máy không đủ có `reason` (`offline`, `pair_again`, `old_worker`, `duplicate_machine`, `installs_off`, `gpu_type`, `vram`, `disk`) kèm `need_mb` và `have_mb`. `cpu: true` là chạy bằng CPU, chậm hơn nhiều.
-- `unsupported` khác `null` là không cài được; `use_gguf` thì chọn một repo trong `gguf_repos`. `access: false` là phải xin quyền trên trang model rồi nhập token.
+- `unsupported` khác `null` là không cài được: `reason` là `needs_code`, `unknown_type` hoặc `use_gguf`, `type` là loại model theo Hugging Face (`null` khi không rõ). `use_gguf` thì chọn một repo trong `gguf_repos`. `access: false` là phải xin quyền trên trang model rồi nhập token.
 - `license.warning`: `missing`, `non_commercial` hoặc `custom`. Chỉ cài model từ nguồn bạn tin.
 
 **Cài**: gửi lại `repo` và `commit` vừa xem. `file`, `name`, `machine`, `context` không bắt buộc:
@@ -260,10 +260,12 @@ Trả 202 cùng đối tượng model. `GET /v1/admin/models` cho biết tiến 
 {"hf_token":false,"models":[{"name":"qwen3-8b-q4-k-m","rev":1798300000000,"repo":"Qwen/Qwen3-8B-GGUF","commit":"...",
   "kind":"chat","runner":"llama","license":"apache-2.0","context":8192,"vram_mb":6447,"install_id":"...",
   "machine":{"id":"3f9c2b7a1d4e4f8a9b0c1d2e3f405162","name":"PC-A","online":true},
-  "state":"downloading","bytes_done":2100000000,"bytes_total":5027783488,"error":null,"move":null}],"recipes":[]}
+  "state":"downloading","bytes_done":2100000000,"bytes_total":5027783488,"runner_bytes":0,"error":null,"move":null}],"recipes":[]}
 ```
 
 - `state` đi qua `pending`, `downloading`, `preparing`, `testing`, `ready`; hỏng thì `failed` kèm `error.code` và `error.message`. Lỗi mạng tự thử lại. Máy tắt giữa chừng thì khi bật lại làm tiếp.
+- `runner_bytes` là phần của `bytes_total` dành cho bộ chạy model (llama.cpp), tải trước file model; bằng 0 khi máy đã có sẵn.
+- `recipes` là các công thức có sẵn; gửi `repo` của một công thức vào `source` ở bước xem trước để cài nó.
 - `move` khác `null` là model đang chuyển sang máy khác; máy cũ vẫn phục vụ tới khi máy mới chạy thử xong.
 
 **Sửa và gỡ** phải nêu `rev` đang thấy. Model đã bị đổi từ lúc đó thì nhận 409 `changed`, bản mới nhất nằm ở `details.model`, và không có gì xảy ra:

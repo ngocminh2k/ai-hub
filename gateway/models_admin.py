@@ -157,7 +157,8 @@ class Book:
                 said["state"] == "failed" and said["rev"] != order["rev"]):  # it was asked to try again
             said = {}
         return {"state": said.get("state", "pending"), "bytes_done": said.get("bytes_done", 0),
-                "bytes_total": said.get("bytes_total", models.size(order)), "error": said.get("error")}
+                "bytes_total": said.get("bytes_total", models.size(order)),
+                "runner_bytes": said.get("runner_bytes", 0), "error": said.get("error")}
 
     def memory(self, order):
         """MB the model takes: the estimate, or what was measured if that is more."""
@@ -203,7 +204,7 @@ class Book:
     async def list(self):
         rows = await self.machines()
         return {"hf_token": bool(_token()), "models": [self.view(o, rows) for o in self.live()],
-                "recipes": [{"name": n, "title": r.get("title"), "license": r.get("license"),
+                "recipes": [{"name": n, "title": r.get("title"), "repo": r["repo"], "license": r.get("license"),
                              "commercial": r.get("commercial"), "vram_mb": r["vram_mb"],
                              "download_bytes": models.size(r),
                              "installed": any(o["recipe"] == n for o in self.live())}

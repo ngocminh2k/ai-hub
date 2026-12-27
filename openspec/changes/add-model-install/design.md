@@ -67,7 +67,7 @@ Worker **bỏ qua** lệnh khi: `hub_id` không phải hub nó đã ghép; `name
 Máy nối bằng `AI_HUB_URL`, không có `hub-cert.pem`, thì không biết `hub_id`, nên không báo `install-v1`, gửi `pair_again: true` trong nhịp báo, và hiện lý do `pair_again` (xét trước `old_worker`). Worker đã có sẵn bộ chạy thì báo thêm `llama` trong `features`, để hub không tính 2 GB ổ đĩa cho nó nữa.
 
 ### 3. Trạng thái trên từng máy
-`have`: `{"v":1, "name", "install_id", "rev", "state", "bytes_done", "bytes_total", "vram_mb", "error": null | {"code", "message"}, "ts"}`. Tiến độ ghi tối đa mỗi giây một lần.
+`have`: `{"v":1, "name", "install_id", "rev", "state", "bytes_done", "bytes_total", "runner_bytes", "vram_mb", "error": null | {"code", "message"}, "ts"}`. `runner_bytes` là phần của `bytes_total` dành cho bộ chạy, tải trước file model. Tiến độ ghi tối đa mỗi giây một lần.
 
 | Trạng thái | Nghĩa | Sang tiếp |
 |---|---|---|
@@ -306,7 +306,7 @@ Dùng key của hub, gọi được từ mọi máy; dạng lỗi theo đợt 1,
  "gguf_repos": []}
 ```
 `why` là mã: `requested`, `only_eligible`, `least_assigned`, `most_free_disk`, `first_id`. Trang tự viết câu chữ.
-`unsupported` là `{"reason": "needs_code|unknown_type|use_gguf", "message"}`; `use_gguf` đi kèm `gguf_repos`. Kết luận từng máy nằm **trong từng bản nén**, vì mỗi bản cần VRAM khác nhau. `reason: "disk"` dùng `need_mb` và `have_mb` cho ổ đĩa.
+`unsupported` là `{"reason": "needs_code|unknown_type|use_gguf", "type", "message"}`; `type` là loại model theo Hugging Face, `null` khi không rõ; `use_gguf` đi kèm `gguf_repos`. Kết luận từng máy nằm **trong từng bản nén**, vì mỗi bản cần VRAM khác nhau. `reason: "disk"` dùng `need_mb` và `have_mb` cho ổ đĩa.
 
 **`POST /v1/admin/models`** `{"repo", "commit", "file"?, "name"?, "machine"?, "context"?}` → 202 với đối tượng model như dưới. `commit` bắt buộc và phải là bản đã xem. Router tự đọc lại thông tin đúng commit đó, không tin số liệu gửi lên. `machine` là `id`; bỏ trống là tự chọn.
 
@@ -314,9 +314,9 @@ Dùng key của hub, gọi được từ mọi máy; dạng lỗi theo đợt 1,
 ```json
 {"hf_token": false,
  "models": [{"name", "rev", "repo", "commit", "kind", "runner", "license", "context", "vram_mb", "install_id",
-  "machine": {"id", "name", "online"}, "state", "bytes_done", "bytes_total", "error",
-  "move": null | {"machine": {"id", "name", "online"}, "state", "bytes_done", "bytes_total", "error"}}],
- "recipes": [{"name", "title", "license", "commercial", "vram_mb", "download_bytes", "installed": false}]}
+  "machine": {"id", "name", "online"}, "state", "bytes_done", "bytes_total", "runner_bytes", "error",
+  "move": null | {"machine": {"id", "name", "online"}, "state", "bytes_done", "bytes_total", "runner_bytes", "error"}}],
+ "recipes": [{"name", "repo", "title", "license", "commercial", "vram_mb", "download_bytes", "installed": false}]}
 ```
 Chưa có `have` thì `state` là `pending`.
 

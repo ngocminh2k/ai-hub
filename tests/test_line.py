@@ -754,6 +754,27 @@ def test_direct_calls_of_a_removed_model_are_told(shared):
     shared.play(t)
 
 
+def test_a_direct_call_that_comes_when_the_line_is_closing_is_told(shared):
+    """Nobody takes from the line any more: one that got in would wait there for its whole time."""
+    async def t(hub, key):
+        desk, w = await hub.desk(), await hub.line(key)
+        write = w._write
+
+        async def slow(ticket):
+            await asyncio.sleep(0.3)
+            return await write(ticket)
+        w._write = slow
+        calls = [asyncio.create_task(w.direct({"name": n}, "A", 30)) for n in "12"]
+        await asyncio.sleep(0.1)  # the ticket of the first is on its way, the second waits to write its own
+        await w.refuse()
+        calls.append(asyncio.create_task(w.direct({"name": "3"}, "A", 30)))
+        for end in await asyncio.wait_for(asyncio.gather(*calls, return_exceptions=True), 2):
+            assert isinstance(end, HubError) and end.reason == "stopping"
+        assert not w.calls and await w._read(key, next(iter(w.tickets), "none")) is None
+        await until(lambda: not any(t.line == key for t in desk.tickets.values()))
+    shared.play(t)
+
+
 def test_one_broken_ticket_does_not_keep_the_others_from_being_renewed(shared):
     async def t(hub, key):
         desk, w = await hub.desk(), await hub.line(key)
